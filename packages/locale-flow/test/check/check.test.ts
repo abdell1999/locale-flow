@@ -1,0 +1,131 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { checkCatalogs, checkLocales, readCatalogs } from '../../src/check'
+
+const fx = (name: string) => fileURLToPath(new URL(`../fixtures/check/${name}`, import.meta.url))
+const pick = (ps: { code: string; locale: string; key?: string; file?: string }[], code: string) =>
+  ps.filter((p) => p.code === code).map((p) => [p.locale, p.key, p.file])
+
+describe('json format', () => {
+  it('reports every rule in one call', async () => {
+    const r = await checkLocales({
+      dir: fx('json'), base: 'en', plurals: true, untranslated: true,
+    })
+    const ps = r.problems
+    expect(pick(ps, 'extra-key')).toEqual([['es', 'extra', 'es.json']])
+    expect(pick(ps, 'placeholder-mismatch')).toEqual([['es', 'hello', 'es.json']])
+    expect(pick(ps, 'empty')).toEqual([['zh', 'ok', 'zh.json']])
+    expect(pick(ps, 'plural-count')).toEqual([['es', 'menu.items', 'es.json']])
+    expect(pick(ps, 'untranslated')).toEqual([['es', 'ok', 'es.json']])
+    expect(ps.find((p) => p.code === 'untranslated')?.severity).toBe('warning')
+    expect(r.errors).toBe(4)
+    expect(r.warnings).toBe(1)
+  })
+
+  it('reports missing keys and allows extras on request', () => {
+    const cats = { en: { '': { a: '1', b: { c: '2' } } }, es: { '': { a: 'x', z: 'y' } } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en', allowExtraKeys: true })
+    expect(ps).toMatchObject([{ code: 'missing-key', locale: 'es', key: 'b.c', file: 'es.json', severity: 'error' }])
+  })
+
+  it('single-form languages accept one plural form', () => {
+    const cats = { en: { '': { n: 'a | b' } }, zh: { '': { n: 'x' } }, de: { '': { n: 'x' } } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en', plurals: true })
+    expect(pick(ps, 'plural-count')).toEqual([['de', 'n', 'de.json']])
+    const ps2 = checkCatalogs(cats, 'json', { base: 'en', plurals: { singleForm: ['de'] } })
+    expect(pick(ps2, 'plural-count')).toEqual([['zh', 'n', 'zh.json']])
+  })
+
+  it('placeholders compare as sets', () => {
+    const cats = { en: { '': { a: '{x} {y} {x}' } }, es: { '': { a: '{ y } {x}' } } }
+    expect(checkCatalogs(cats, 'json', { base: 'en' })).toEqual([])
+  })
+
+  it('flattens arrays and treats null as empty', () => {
+    const cats = { en: { '': { l: ['a', 'b'], n: 'x' } }, es: { '': { l: ['a'], n: null } } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en' })
+    expect(pick(ps, 'missing-key')).toEqual([['es', 'l.1', 'es.json']])
+    expect(pick(ps, 'empty')).toEqual([['es', 'n', 'es.json']])
+  })
+
+  it('vueSyntax flags @, stray braces and | without plurals', () => {
+    const cats = {
+      en: { '': { ok: "Mail {'@'}x {name} {'{'}", at: 'a', br: 'b', pipe: 'c', pipe2: 'd' } },
+      es: { '': { ok: "Mail {'@'}x {name} {'{'}", at: 'a@b.com', br: 'x { y', pipe: 'a | b', pipe2: 'a | b' } },
+    }
+    const ps = checkCatalogs(cats, 'json', { base: 'en', vueSyntax: true })
+    expect(pick(ps, 'vue-syntax').map((p) => p[1])).toEqual(['at', 'br', 'pipe', 'pipe2'])
+    const ps2 = checkCatalogs(cats, 'json', { base: 'en', vueSyntax: true, plurals: true })
+    expect(pick(ps2, 'vue-syntax').map((p) => p[1])).toEqual(['at', 'br'])
+  })
+
+  it('untranslated skips ignore list and values without letters', () => {
+    const cats = { en: { '': { a: 'Same', b: 'OK', c: '123', d: 'Same' } }, es: { '': { a: 'Same', b: 'OK', c: '123', d: 'Otro' } } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en', untranslated: { ignore: ['OK'] } })
+    expect(pick(ps, 'untranslated')).toEqual([['es', 'a', 'es.json']])
+  })
+})
+
+describe('namespaced format', () => {
+  it('compares file by file and reports missing files', async () => {
+    const r = await checkLocales({ dir: fx('namespaced'), base: 'en' })
+    expect(r.problems.map((p) => [p.code, p.locale, p.file, p.key])).toEqual([
+      ['missing-key', 'es', 'common.json', 'save'],
+      ['missing-key', 'es', 'share.json', 'share'],
+    ])
+  })
+})
+
+describe('chrome format', () => {
+  it('checks placeholders, locale names and default locale', async () => {
+    const r = await checkLocales({ dir: fx('chrome'), base: 'en', defaultLocale: 'fr' })
+    const ps = r.problems
+    expect(pick(ps, 'placeholder-mismatch')).toEqual([['es', 'greet', 'messages.json']])
+    expect(pick(ps, 'unknown-chrome-locale')).toEqual([['pt', undefined, undefined], ['zh', undefined, undefined]])
+    expect(ps.filter((p) => p.code === 'unknown-chrome-locale').every((p) => p.severity === 'warning')).toBe(true)
+    expect(pick(ps, 'missing-default-locale')).toEqual([['fr', undefined, undefined]])
+    expect(ps.find((p) => p.code === 'missing-default-locale')?.severity).toBe('error')
+  })
+
+  it('compares the placeholders key set and empty messages', () => {
+    const cats = {
+      en: { '': { a: { message: 'Hi $NAME$', placeholders: { name: { content: '$1' } } } } },
+      es: { '': { a: { message: 'Hola $name$', placeholders: { other: { content: '$1' } } } } },
+      fr: { '': { a: { message: ' ' } } },
+    }
+    const ps = checkCatalogs(cats, 'chrome', { base: 'en' })
+    expect(pick(ps, 'placeholder-mismatch').map((p) => p[0])).toEqual(['es', 'fr'])
+    expect(pick(ps, 'empty')).toEqual([['fr', 'a', 'messages.json']])
+  })
+})
+
+describe('robustness', () => {
+  it('invalid JSON is an unreadable-file error naming the file', async () => {
+    const r = await checkLocales({ dir: fx('invalid'), base: 'en' })
+    expect(r.problems).toMatchObject([{ code: 'unreadable-file', severity: 'error', locale: 'es', file: 'es.json' }])
+  })
+
+  it('missing base locale is reported, not thrown', async () => {
+    const r = await checkLocales({ dir: fx('nobase'), base: 'en' })
+    expect(r.problems).toMatchObject([{ code: 'missing-base', severity: 'error', locale: 'en' }])
+  })
+
+  it('a missing directory does not throw', async () => {
+    const r = await checkLocales({ dir: fx('does-not-exist'), base: 'en' })
+    expect(r.problems[0]).toMatchObject({ code: 'unreadable-file', severity: 'error' })
+  })
+
+  it('auto-detects the format', async () => {
+    expect((await readCatalogs(fx('json'))).format).toBe('json')
+    expect((await readCatalogs(fx('namespaced'))).format).toBe('namespaced')
+    expect((await readCatalogs(fx('chrome'))).format).toBe('chrome')
+    expect((await readCatalogs(fx('json'), 'json')).catalogs.en['']).toBeTruthy()
+  })
+
+  it('sorts problems by locale, file, key', () => {
+    const cats = { en: { '': { a: '1', b: '2' } }, fr: { '': {} }, es: { '': {} } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en' })
+    expect(ps.map((p) => `${p.locale}:${p.key}`)).toEqual(['es:a', 'es:b', 'fr:a', 'fr:b'])
+  })
+})

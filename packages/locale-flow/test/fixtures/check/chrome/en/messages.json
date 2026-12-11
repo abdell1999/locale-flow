@@ -1,0 +1,1 @@
+{ "appName": { "message": "My App" }, "greet": { "message": "Hello $1 and $USER$", "placeholders": { "user": { "content": "$2" } } } }

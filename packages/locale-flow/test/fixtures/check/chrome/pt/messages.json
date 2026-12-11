@@ -1,0 +1,1 @@
+{ "appName": { "message": "应用" }, "greet": { "message": "你好 $1 $USER$", "placeholders": { "user": { "content": "$2" } } } }

@@ -1,0 +1,1 @@
+{ "menu": { "title": "Menu", "items": "{count} item | {count} items" }, "hello": "Hello {name}", "ok": "OK" }

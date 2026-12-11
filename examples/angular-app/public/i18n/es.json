@@ -1,0 +1,7 @@
+{
+  "title": "Hola desde Angular",
+  "intro": "Esta página se abre en el idioma de tu navegador. Elige otro abajo y recarga: tu elección se mantiene.",
+  "language": "Idioma",
+  "system": "Sistema",
+  "current": "Idioma actual"
+}

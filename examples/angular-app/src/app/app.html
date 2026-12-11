@@ -1,0 +1,16 @@
+<main>
+  <h1>{{ 'title' | translate }}</h1>
+  <p>{{ 'intro' | translate }}</p>
+
+  <label for="language">{{ 'language' | translate }}</label>
+  <select id="language" (change)="choose($event)">
+    <option [value]="system" [selected]="l.preference() === system">{{ 'system' | translate }}</option>
+    @for (option of l.options; track option.code) {
+      <option [value]="option.code" [lang]="option.code" [selected]="l.preference() === option.code">
+        {{ option.name }}
+      </option>
+    }
+  </select>
+
+  <p>{{ 'current' | translate }}: <code>{{ l.locale() }}</code></p>
+</main>

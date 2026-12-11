@@ -9,5 +9,15 @@
     "build": "pnpm -C packages/locale-flow build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -C packages/locale-flow lint:pkg"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "@parcel/watcher",
+      "lmdb",
+      "msgpackr-extract"
+    ]
   }
 }

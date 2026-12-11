@@ -1,0 +1,7 @@
+{
+  "title": "Hello from Angular",
+  "intro": "This page opens in your browser's language. Pick another one below and reload: your choice stays.",
+  "language": "Language",
+  "system": "System",
+  "current": "Current locale"
+}

@@ -1,16 +1,133 @@
-<main>
-  <h1>{{ 'title' | translate }}</h1>
-  <p>{{ 'intro' | translate }}</p>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="#top">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 3.5h10.5A3.5 3.5 0 0 1 19 7v13.5l-4-2.6-4 2.6V7.5H5z" />
+      </svg>
+      <span>Folio</span>
+    </a>
 
-  <label for="language">{{ 'language' | translate }}</label>
-  <select id="language" (change)="choose($event)">
-    <option [value]="system" [selected]="l.preference() === system">{{ 'system' | translate }}</option>
-    @for (option of l.options; track option.code) {
-      <option [value]="option.code" [lang]="option.code" [selected]="l.preference() === option.code">
-        {{ option.name }}
-      </option>
-    }
-  </select>
+    <nav class="sidenav" [attr.aria-label]="'settings.title' | translate">
+      <p class="sidenav-title">{{ 'settings.title' | translate }}</p>
+      <ul>
+        <li>
+          <a href="#language">
+            {{ 'language.title' | translate }}
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+          </a>
+        </li>
+        <li>
+          <a href="#reading">
+            {{ 'reading.title' | translate }}
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </aside>
 
-  <p>{{ 'current' | translate }}: <code>{{ l.locale() }}</code></p>
-</main>
+  <main class="content" id="top">
+    <h1>{{ 'settings.title' | translate }}</h1>
+
+    <section class="block" id="language" aria-labelledby="language-title">
+      <div class="block-intro">
+        <h2 id="language-title">{{ 'language.title' | translate }}</h2>
+        <p>{{ 'language.lead' | translate }}</p>
+      </div>
+
+      <div class="panel">
+        <p class="status" role="status" [class.is-saved]="l.preference() !== system">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>
+            {{ (l.preference() === system ? 'language.followingBrowser' : 'language.savedChoice') | translate }}
+            <strong [lang]="l.locale()">{{ currentName() }}</strong>
+          </span>
+        </p>
+
+        <fieldset class="choices">
+          <legend class="visually-hidden">{{ 'language.legend' | translate }}</legend>
+
+          <label class="choice">
+            <input type="radio" name="language" [value]="system"
+                   [checked]="l.preference() === system" (change)="l.setLocale(system)">
+            <span class="choice-text">
+              <span class="choice-name"><span class="mark">{{ 'language.system' | translate }}</span></span>
+              <span class="choice-note">{{ 'language.systemNote' | translate }}</span>
+            </span>
+          </label>
+
+          @for (option of l.options; track option.code) {
+            <label class="choice">
+              <input type="radio" name="language" [value]="option.code"
+                     [checked]="l.preference() === option.code" (change)="l.setLocale(option.code)">
+              <span class="choice-text">
+                <span class="choice-name" [lang]="option.code">
+                  <span class="mark">{{ option.name }}</span>
+                </span>
+                @if (localName(option.code, option.name); as name) {
+                  <span class="choice-note">{{ name }}</span>
+                }
+              </span>
+              @if (isRtl(option.code)) {
+                <span class="tag">{{ 'language.rtl' | translate }}</span>
+              }
+            </label>
+          }
+        </fieldset>
+
+        <p class="hint">{{ 'language.hint' | translate }}</p>
+      </div>
+    </section>
+
+    <section class="block" id="reading" aria-labelledby="reading-title">
+      <div class="block-intro">
+        <h2 id="reading-title">{{ 'reading.title' | translate }}</h2>
+        <p>{{ 'reading.lead' | translate }}</p>
+      </div>
+
+      <div class="panel">
+        <div class="row">
+          <span class="row-label" id="size-label">{{ 'reading.textSize' | translate }}</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="size-label">
+            @for (size of sizes; track size) {
+              <label>
+                <input type="radio" name="size" [value]="size"
+                       [checked]="textSize() === size" (change)="textSize.set(size)">
+                <span>{{ 'reading.size.' + size | translate }}</span>
+              </label>
+            }
+          </div>
+        </div>
+
+        <label class="row">
+          <span class="row-label">{{ 'reading.timeLeft' | translate }}</span>
+          <input class="switch" type="checkbox" role="switch"
+                 [checked]="showTimeLeft()" (change)="showTimeLeft.set(!showTimeLeft())">
+        </label>
+
+        <article class="book" [attr.data-size]="textSize()" aria-labelledby="book-title">
+          <p class="book-label">{{ 'book.continue' | translate }}</p>
+          <h3 class="book-title" id="book-title">{{ 'book.title' | translate }}</h3>
+          <p class="book-author">{{ 'book.author' | translate }}</p>
+          <blockquote class="book-excerpt">{{ 'book.excerpt' | translate }}</blockquote>
+
+          <div class="book-progress">
+            <div class="bar" aria-hidden="true"><span style="inline-size: 42%"></span></div>
+            <p class="book-meta">
+              <span>{{ 'book.chapter' | translate: { n: chapter() } }}</span>
+              <span>{{ 'book.read' | translate: { percent: progress() } }}</span>
+              @if (showTimeLeft()) {
+                <span>{{ 'book.minutesLeft' | translate: { minutes: minutes() } }}</span>
+              }
+            </p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <footer class="footer">
+      {{ 'footer.text' | translate }}
+      <a href="https://github.com/abdell1999/locale-flow">locale-flow</a>
+    </footer>
+  </main>
+</div>

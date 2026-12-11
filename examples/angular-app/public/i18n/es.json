@@ -1,7 +1,32 @@
 {
-  "title": "Hola desde Angular",
-  "intro": "Esta página se abre en el idioma de tu navegador. Elige otro abajo y recarga: tu elección se mantiene.",
-  "language": "Idioma",
-  "system": "Sistema",
-  "current": "Idioma actual"
+  "meta": { "title": "Ajustes de Folio" },
+  "settings": { "title": "Ajustes" },
+  "language": {
+    "title": "Idioma",
+    "lead": "Folio se abre en el idioma de tu navegador. Si eliges otro, Folio lo recuerda en este dispositivo, también al recargar.",
+    "legend": "Idioma de Folio",
+    "followingBrowser": "Sigue a tu navegador:",
+    "savedChoice": "Guardado en este dispositivo:",
+    "system": "Sistema",
+    "systemNote": "Usar el idioma del navegador",
+    "rtl": "De derecha a izquierda",
+    "hint": "Abre Folio en otra pestaña: si cambias el idioma aquí, allí también cambia."
+  },
+  "reading": {
+    "title": "Lectura",
+    "lead": "Cómo se ven los libros en este dispositivo.",
+    "textSize": "Tamaño del texto",
+    "size": { "small": "Pequeño", "medium": "Mediano", "large": "Grande" },
+    "timeLeft": "Mostrar lo que queda del capítulo"
+  },
+  "book": {
+    "continue": "Seguir leyendo",
+    "title": "Don Quijote de la Mancha",
+    "author": "Miguel de Cervantes",
+    "excerpt": "En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.",
+    "chapter": "Capítulo {{n}}",
+    "read": "{{percent}} del capítulo",
+    "minutesLeft": "Quedan {{minutes}} min"
+  },
+  "footer": { "text": "Folio es una app de ejemplo de" }
 }

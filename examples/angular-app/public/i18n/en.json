@@ -1,7 +1,32 @@
 {
-  "title": "Hello from Angular",
-  "intro": "This page opens in your browser's language. Pick another one below and reload: your choice stays.",
-  "language": "Language",
-  "system": "System",
-  "current": "Current locale"
+  "meta": { "title": "Folio settings" },
+  "settings": { "title": "Settings" },
+  "language": {
+    "title": "Language",
+    "lead": "Folio opens in your browser's language. Pick another one and Folio keeps it on this device, even after a reload.",
+    "legend": "Language for Folio",
+    "followingBrowser": "Following your browser:",
+    "savedChoice": "Saved on this device:",
+    "system": "System",
+    "systemNote": "Use the browser's language",
+    "rtl": "Right to left",
+    "hint": "Open Folio in another tab: when you change the language here, that tab changes too."
+  },
+  "reading": {
+    "title": "Reading",
+    "lead": "How books look on this device.",
+    "textSize": "Text size",
+    "size": { "small": "Small", "medium": "Medium", "large": "Large" },
+    "timeLeft": "Show time left in the chapter"
+  },
+  "book": {
+    "continue": "Continue reading",
+    "title": "Don Quixote",
+    "author": "Miguel de Cervantes",
+    "excerpt": "In a village of La Mancha, the name of which I have no desire to call to mind, there lived not long since one of those gentlemen that keep a lance in the lance-rack, an old buckler, a lean hack, and a greyhound for coursing.",
+    "chapter": "Chapter {{n}}",
+    "read": "{{percent}} of the chapter",
+    "minutesLeft": "{{minutes}} min left"
+  },
+  "footer": { "text": "Folio is an example app for" }
 }

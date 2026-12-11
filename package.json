@@ -1,0 +1,13 @@
+{
+  "name": "locale-flow-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.31.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "pnpm -C packages/locale-flow test",
+    "build": "pnpm -C packages/locale-flow build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -C packages/locale-flow lint:pkg"
+  }
+}

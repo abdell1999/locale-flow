@@ -1,0 +1,55 @@
+{
+  "name": "locale-flow",
+  "version": "0.1.0",
+  "description": "Framework-free i18n core: pick, persist and apply the user's language, with adapters for Vue, Nuxt, React, Angular and browser extensions.",
+  "license": "MIT",
+  "author": "Abdellah (abdell1999)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abdell1999/locale-flow.git",
+    "directory": "packages/locale-flow"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "test": "tsup && vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint:pkg": "publint && attw --pack . --profile esm-only"
+  },
+  "peerDependencies": {
+    "@angular/core": ">=17",
+    "nuxt": "^3 || ^4",
+    "react": ">=18",
+    "rxjs": ">=7",
+    "vue": "^3.4"
+  },
+  "peerDependenciesMeta": {
+    "@angular/core": { "optional": true },
+    "nuxt": { "optional": true },
+    "react": { "optional": true },
+    "rxjs": { "optional": true },
+    "vue": { "optional": true }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@types/node": "^22",
+    "happy-dom": "^21.0.4",
+    "publint": "^0.3.25",
+    "tsup": "^9.0.0",
+    "typescript": "~5.8.3",
+    "vitest": "^4.1.12"
+  }
+}

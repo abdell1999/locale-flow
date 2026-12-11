@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Window } from 'happy-dom'
+import {
+  cookieStorage, extensionStorage, fieldStorage, localStorageStorage, memoryStorage,
+} from '../../src/core/storage'
+
+const g = globalThis as any
+
+function stubExtension() {
+  const data: Record<string, Record<string, unknown>> = { local: {}, sync: {} }
+  const listeners = new Set<(c: any, area: string) => void>()
+  g.browser = {
+    storage: {
+      local: makeArea('local'),
+      sync: makeArea('sync'),
+      onChanged: {
+        addListener: (l: any) => listeners.add(l),
+        removeListener: (l: any) => listeners.delete(l),
+      },
+    },
+  }
+  function makeArea(name: string) {
+    return {
+      get: async (key: string) => (key in data[name] ? { [key]: data[name][key] } : {}),
+      set: async (obj: Record<string, unknown>) => {
+        for (const [k, v] of Object.entries(obj)) {
+          const oldValue = data[name][k]
+          data[name][k] = v
+          listeners.forEach((l) => l({ [k]: { oldValue, newValue: v } }, name))
+        }
+      },
+    }
+  }
+  return { data, listeners }
+}
+
+// Node 26 defines a global `localStorage` getter that shadows happy-dom's; install a real one.
+const realStorage = new Window().localStorage
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', realStorage)
+  localStorage.clear()
+  document.cookie.split(';').forEach((c) => {
+    const n = c.split('=')[0].trim()
+    if (n) document.cookie = `${n}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+  })
+})
+afterEach(() => {
+  delete g.browser
+  delete g.chrome
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function withCookieJar(accessor: { get: () => string; set: (v: string) => void }, run: () => void) {
+  Object.defineProperty(document, 'cookie', { ...accessor, configurable: true })
+  try {
+    run()
+  } finally {
+    delete (document as any).cookie
+  }
+}
+
+describe('memoryStorage', () => {
+  it('round-trips and notifies', () => {
+    const s = memoryStorage('en')
+    expect(s.get()).toBe('en')
+    const seen: unknown[] = []
+    const off = s.watch!((v) => seen.push(v))
+    s.set('es')
+    expect(s.get()).toBe('es')
+    off()
+    s.set('fr')
+    expect(seen).toEqual(['es'])
+  })
+  it('defaults to null', () => {
+    expect(memoryStorage().get()).toBeNull()
+  })
+})
+
+describe('localStorageStorage', () => {
+  it('round-trips', () => {
+    const s = localStorageStorage('lang')
+    expect(s.get()).toBeNull()
+    s.set('es')
+    expect(s.get()).toBe('es')
+    expect(localStorage.getItem('lang')).toBe('es')
+  })
+  it('swallows errors', () => {
+    vi.spyOn(realStorage, 'getItem').mockImplementation(() => { throw new Error('SecurityError') })
+    vi.spyOn(realStorage, 'setItem').mockImplementation(() => { throw new Error('SecurityError') })
+    const s = localStorageStorage('lang')
+    expect(s.get()).toBeNull()
+    expect(() => s.set('es')).not.toThrow()
+  })
+  it('watches storage events by key', () => {
+    const s = localStorageStorage('lang')
+    const seen: unknown[] = []
+    const off = s.watch!((v) => seen.push(v))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'x' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'lang', newValue: 'fr' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'lang', newValue: null }))
+    off()
+    window.dispatchEvent(new StorageEvent('storage', { key: 'lang', newValue: 'de' }))
+    expect(seen).toEqual(['fr', null])
+  })
+})
+
+describe('cookieStorage', () => {
+  it('round-trips with encoding', () => {
+    const s = cookieStorage('lang')
+    expect(s.get()).toBeNull()
+    s.set('zh-Hant;x y')
+    expect(s.get()).toBe('zh-Hant;x y')
+  })
+  it('does not confuse names sharing a suffix', () => {
+    document.cookie = 'mylang=fr; path=/'
+    expect(cookieStorage('lang').get()).toBeNull()
+  })
+  it('writes the expected attributes', () => {
+    const writes: string[] = []
+    withCookieJar({ get: () => '', set: (v: string) => void writes.push(v) }, () => {
+      cookieStorage('lang').set('es')
+      cookieStorage('lang', { maxAge: 10, path: '/a', sameSite: 'none' }).set('es')
+    })
+    expect(writes[0]).toBe('lang=es; Max-Age=31536000; Path=/; SameSite=Lax')
+    expect(writes[1]).toBe('lang=es; Max-Age=10; Path=/a; SameSite=None; Secure')
+  })
+  it('swallows errors', () => {
+    withCookieJar({ get: () => { throw new Error('x') }, set: () => { throw new Error('x') } }, () => {
+      const s = cookieStorage('lang')
+      expect(s.get()).toBeNull()
+      expect(() => s.set('es')).not.toThrow()
+    })
+  })
+})
+
+describe('extensionStorage', () => {
+  it('round-trips in local and sync', async () => {
+    stubExtension()
+    const l = extensionStorage('lang')
+    const sy = extensionStorage('lang', 'sync')
+    expect(await l.get()).toBeNull()
+    await l.set('es')
+    expect(await l.get()).toBe('es')
+    expect(await sy.get()).toBeNull()
+    await sy.set('fr')
+    expect(await sy.get()).toBe('fr')
+  })
+  it('watches by key and area', async () => {
+    stubExtension()
+    const l = extensionStorage('lang')
+    const seen: unknown[] = []
+    const off = l.watch!((v) => seen.push(v))
+    await l.set('es')
+    await extensionStorage('lang', 'sync').set('fr')
+    await extensionStorage('other').set('x')
+    off()
+    await l.set('de')
+    expect(seen).toEqual(['es'])
+  })
+  it('works without the API', async () => {
+    const s = extensionStorage('lang')
+    expect(await s.get()).toBeNull()
+    await expect(Promise.resolve(s.set('es'))).resolves.toBeUndefined()
+    expect(s.watch!(() => {})).toBeTypeOf('function')
+  })
+  it('swallows rejections', async () => {
+    g.browser = { storage: { local: { get: async () => { throw new Error('x') }, set: async () => { throw new Error('x') } } } }
+    const s = extensionStorage('lang')
+    expect(await s.get()).toBeNull()
+    await expect(Promise.resolve(s.set('es'))).resolves.toBeUndefined()
+  })
+})
+
+describe('fieldStorage', () => {
+  it('keeps other fields on set', async () => {
+    const base = memoryStorage<Record<string, unknown>>({ theme: 'dark' })
+    const f = fieldStorage(base, 'language')
+    expect(await f.get()).toBeNull()
+    await f.set('es')
+    expect(base.get()).toEqual({ theme: 'dark', language: 'es' })
+    expect(await f.get()).toBe('es')
+  })
+  it('returns null for non-string fields', async () => {
+    const f = fieldStorage(memoryStorage<Record<string, unknown>>({ language: 5 }), 'language')
+    expect(await f.get()).toBeNull()
+  })
+  it('watch fires only when the field changes', async () => {
+    const base = memoryStorage<Record<string, unknown>>({ theme: 'dark' })
+    const f = fieldStorage(base, 'language')
+    const seen: unknown[] = []
+    const off = f.watch!((v) => seen.push(v))
+    base.set({ theme: 'light' })
+    base.set({ theme: 'light', language: 'es' })
+    base.set({ theme: 'dark', language: 'es' })
+    base.set({ theme: 'dark', language: 'fr' })
+    off()
+    base.set({ language: 'de' })
+    expect(seen).toEqual(['es', 'fr'])
+  })
+  it('works over extension storage', async () => {
+    stubExtension()
+    const base = extensionStorage<Record<string, unknown>>('settings')
+    await base.set({ theme: 'dark' })
+    const f = fieldStorage(base, 'language')
+    const seen: unknown[] = []
+    f.watch!((v) => seen.push(v))
+    await f.set('es')
+    expect(await base.get()).toEqual({ theme: 'dark', language: 'es' })
+    expect(seen).toEqual(['es'])
+  })
+  it('swallows errors', async () => {
+    const bad: any = { get: () => { throw new Error('x') }, set: () => { throw new Error('x') } }
+    const f = fieldStorage(bad, 'language')
+    expect(await f.get()).toBeNull()
+    await expect(Promise.resolve(f.set('es'))).resolves.toBeUndefined()
+  })
+})

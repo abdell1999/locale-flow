@@ -28,21 +28,27 @@ export interface LocaleStoreOptions {
 }
 
 export interface LocaleStore {
-  /** The `available` list the store was created with. */
+  /** Frozen copy of the `available` list the store was created with. */
   readonly available: readonly string[]
+  /** The saved value meaning "follow the system" (`'system'` unless set). */
+  readonly systemValue: string
   /** Frozen snapshot; the same object until the state changes. */
   getState(): LocaleState
   /** An entry of `available` (compared normalized) or `systemValue`; otherwise throws `RangeError`. */
   setLocale(value: string): void
   subscribe(listener: (state: LocaleState) => void): () => void
-  /** Resolves once the saved value has been read. Never rejects. */
+  /**
+   * Resolves once the saved value has been read. Never rejects. A storage whose
+   * `get()` returns a plain value (memory, localStorage, cookie) is read during
+   * creation, so `getState()` already reflects the saved choice.
+   */
   ready: Promise<LocaleState>
   /** Stops watching the storage. */
   destroy(): void
 }
 
 export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
-  const available = Array.isArray(options.available) ? options.available : []
+  const available: readonly string[] = Object.freeze(Array.isArray(options.available) ? [...options.available] : [])
   const systemValue = typeof options.systemValue === 'string' ? options.systemValue : 'system'
   const storage = options.storage ?? memoryStorage<string>()
   const getPreferences = options.preferences ?? (() => browserPreferences())
@@ -86,7 +92,18 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
     return Object.freeze({ locale, preference: saved ?? systemValue })
   }
 
-  let state = compute(undefined)
+  // Read the saved value now when the storage answers synchronously; only go async for thenables.
+  let initialSaved: unknown
+  let pendingRead: PromiseLike<unknown> | undefined
+  try {
+    const result = storage.get()
+    if (result && typeof (result as PromiseLike<unknown>).then === 'function') pendingRead = result as PromiseLike<unknown>
+    else initialSaved = result
+  } catch {
+    // ignore: unreadable storage means no saved choice
+  }
+
+  let state = compute(findAvailable(initialSaved))
   applyDoc(state.locale)
 
   const notify = () => {
@@ -94,6 +111,8 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
     const snapshot = state
     const all = options.onChange ? [options.onChange, ...listeners] : [...listeners]
     for (const listener of all) {
+      // A listener changed the state again: the nested notify already delivered the newer state to everyone.
+      if (state !== snapshot) return
       try {
         listener(snapshot)
       } catch (err) {
@@ -114,11 +133,13 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   // Set once the user (or another tab) has chosen; a late initial read must not override it.
   let overridden = false
   let destroyed = false
+  // Set while the store writes to the storage, so a synchronous echo through `watch` is ignored.
+  let writing = 0
 
   let unwatch: (() => void) | undefined
   try {
     unwatch = storage.watch?.((value) => {
-      if (destroyed) return
+      if (destroyed || writing > 0) return
       overridden = true
       applySaved(value)
     })
@@ -126,11 +147,10 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
     unwatch = undefined
   }
 
-  const ready: Promise<LocaleState> = Promise.resolve()
-    .then(() => storage.get())
+  const ready: Promise<LocaleState> = (pendingRead === undefined ? Promise.resolve() : Promise.resolve(pendingRead))
     .then(
       (value) => {
-        if (!overridden && !destroyed) applySaved(value)
+        if (pendingRead !== undefined && !overridden && !destroyed) applySaved(value)
       },
       () => {
         // ignore: unreadable storage means no saved choice
@@ -140,6 +160,7 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
 
   return {
     available,
+    systemValue,
     getState: () => state,
     setLocale(value) {
       let stored: string | undefined
@@ -147,6 +168,7 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
       else stored = findAvailable(value)
       if (stored === undefined) throw new RangeError(`[locale-flow] Unknown locale: ${String(value)}`)
       overridden = true
+      writing++
       try {
         const result = storage.set(stored)
         if (result && typeof (result as Promise<void>).then === 'function') {
@@ -154,6 +176,8 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
         }
       } catch {
         // ignore: the state still changes for this session
+      } finally {
+        writing--
       }
       applySaved(stored)
     },

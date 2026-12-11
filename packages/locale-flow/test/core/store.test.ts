@@ -40,7 +40,9 @@ describe('createLocaleStore', () => {
   })
 
   it('a saved value equal to the detected locale only changes the preference', async () => {
-    const store = createLocaleStore({ ...base, preferences: () => ['es'], storage: memoryStorage('es') })
+    // Async storage: a sync one is read at creation (see "returning user" below).
+    const { storage } = delayedStorage('es', 5)
+    const store = createLocaleStore({ ...base, preferences: () => ['es'], storage })
     const listener = vi.fn()
     store.subscribe(listener)
     await store.ready
@@ -282,5 +284,89 @@ describe('store.available', () => {
     const store = createLocaleStore({ ...base, storage: memoryStorage() })
     expect(store.available).toEqual(['en', 'es'])
     expect(createLocaleStore({ available: undefined as never, documentLang: false, storage: memoryStorage() }).available).toEqual([])
+  })
+})
+
+describe('fix wave: core store', () => {
+  it('a returning user with a sync storage sees the saved locale from the first getState()', async () => {
+    const listener = vi.fn()
+    const onChange = vi.fn()
+    const store = createLocaleStore({ ...base, preferences: () => ['en-US'], storage: memoryStorage('es'), onChange })
+    expect(store.getState()).toEqual({ locale: 'es', preference: 'es' })
+    store.subscribe(listener)
+    expect(await store.ready).toBe(store.getState())
+    expect(listener).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('a sync saved value sets <html lang> once, already right', () => {
+    const doc = document.implementation.createHTMLDocument('x')
+    const setAttr = vi.spyOn(doc.documentElement, 'setAttribute')
+    createLocaleStore({ available: ['en', 'ar'], documentLang: doc, preferences: () => ['en'], storage: memoryStorage('ar') })
+    expect(doc.documentElement.getAttribute('lang')).toBe('ar')
+    expect(setAttr.mock.calls.filter((c) => c[0] === 'lang')).toEqual([['lang', 'ar']])
+  })
+
+  it('an invalid sync saved value means no saved choice', () => {
+    const store = createLocaleStore({ ...base, preferences: () => ['es'], storage: memoryStorage('xx') })
+    expect(store.getState()).toEqual({ locale: 'es', preference: 'system' })
+  })
+
+  it('re-entrant setLocale from onChange ends with every listener and the storage on the latest value', () => {
+    const storage = memoryStorage<string>()
+    let redirected = false
+    const store = createLocaleStore({
+      available: ['en', 'es', 'fr'],
+      documentLang: false,
+      preferences: () => ['en'],
+      storage,
+      onChange: (s) => {
+        if (s.locale === 'es' && !redirected) {
+          redirected = true
+          store.setLocale('fr')
+        }
+      },
+    })
+    const a: string[] = []
+    const b: string[] = []
+    store.subscribe((s) => a.push(s.locale))
+    store.subscribe((s) => b.push(s.locale))
+    store.setLocale('es')
+    expect(store.getState().locale).toBe('fr')
+    expect(a.at(-1)).toBe('fr')
+    expect(b.at(-1)).toBe('fr')
+    expect(storage.get()).toBe('fr')
+  })
+
+  it('re-entrant setLocale from a listener: later listeners never end on a stale value', () => {
+    const storage = memoryStorage<string>()
+    const store = createLocaleStore({ available: ['en', 'es', 'fr'], documentLang: false, preferences: () => ['en'], storage })
+    let once = false
+    store.subscribe((s) => {
+      if (s.locale === 'es' && !once) {
+        once = true
+        store.setLocale('fr')
+      }
+    })
+    const seen: string[] = []
+    store.subscribe((s) => seen.push(s.locale))
+    store.setLocale('es')
+    expect(seen).toEqual(['fr'])
+    expect(store.getState().locale).toBe('fr')
+    expect(storage.get()).toBe('fr')
+  })
+
+  it('available is a frozen copy of the given list', () => {
+    const arr = ['en', 'es']
+    const store = createLocaleStore({ available: arr, documentLang: false, storage: memoryStorage() })
+    arr.push('xx')
+    expect(store.available).toEqual(['en', 'es'])
+    expect(Object.isFrozen(store.available)).toBe(true)
+    expect(() => store.setLocale('xx')).toThrow(RangeError)
+  })
+
+  it('exposes systemValue', () => {
+    expect(createLocaleStore({ ...base, storage: memoryStorage() }).systemValue).toBe('system')
+    expect(createLocaleStore({ ...base, systemValue: 'auto', storage: memoryStorage() }).systemValue).toBe('auto')
   })
 })

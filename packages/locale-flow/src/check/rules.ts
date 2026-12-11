@@ -44,7 +44,7 @@ function sameSet(a: Set<string>, b: Set<string>): boolean {
   return a.size === b.size && [...a].every((x) => b.has(x))
 }
 const show = (s: Set<string>, chrome: boolean): string =>
-  '{' + [...s].sort().map((x) => (chrome ? x : `{${x}}`)).join(', ') + '}'
+  s.size === 0 ? '{}' : [...s].sort().map((x) => (chrome ? x : `{${x}}`)).join(', ')
 
 function splitPlural(text: string): string[] {
   return text.split(/(?<!\\)\|/)

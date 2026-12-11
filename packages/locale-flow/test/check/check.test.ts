@@ -129,3 +129,16 @@ describe('robustness', () => {
     expect(ps.map((p) => `${p.locale}:${p.key}`)).toEqual(['es:a', 'es:b', 'fr:a', 'fr:b'])
   })
 })
+
+describe('messages', () => {
+  it('placeholder mismatch message has no double braces', () => {
+    const cats = { en: { '': { a: '{count} items' } }, es: { '': { a: 'elementos' } } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en' })
+    expect(ps[0].message).toBe('placeholders differ: expected {count}, got {}')
+    const chrome = {
+      en: { '': { a: { message: 'Hi $1' } } },
+      es: { '': { a: { message: 'Hola' } } },
+    }
+    expect(checkCatalogs(chrome, 'chrome', { base: 'en' })[0].message).toBe('placeholders differ: expected $1, got {}')
+  })
+})

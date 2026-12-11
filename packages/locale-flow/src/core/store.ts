@@ -28,6 +28,7 @@ export interface LocaleStoreOptions {
 }
 
 export interface LocaleStore {
+  /** Frozen snapshot; the same object until the state changes. */
   getState(): LocaleState
   /** An entry of `available` (compared normalized) or `systemValue`; otherwise throws `RangeError`. */
   setLocale(value: string): void
@@ -80,14 +81,15 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
       aliases: options.aliases,
       systemValue,
     })
-    return { locale, preference: saved ?? systemValue }
+    return Object.freeze({ locale, preference: saved ?? systemValue })
   }
 
   let state = compute(undefined)
   applyDoc(state.locale)
 
   const notify = () => {
-    const snapshot = { ...state }
+    // Same frozen object getState() returns (stable identity for useSyncExternalStore).
+    const snapshot = state
     const all = options.onChange ? [options.onChange, ...listeners] : [...listeners]
     for (const listener of all) {
       try {
@@ -132,10 +134,10 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
         // ignore: unreadable storage means no saved choice
       },
     )
-    .then(() => ({ ...state }))
+    .then(() => state)
 
   return {
-    getState: () => ({ ...state }),
+    getState: () => state,
     setLocale(value) {
       let stored: string | undefined
       if (typeof value === 'string' && value === systemValue) stored = systemValue

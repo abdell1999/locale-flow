@@ -158,6 +158,26 @@ describe('createLocaleStore', () => {
     expect(error).toHaveBeenCalledTimes(1)
   })
 
+  it('getState returns a stable frozen snapshot until the state changes', async () => {
+    const store = createLocaleStore({ ...base, preferences: () => ['es'], storage: memoryStorage() })
+    const first = store.getState()
+    expect(store.getState()).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(await store.ready).toBe(first)
+    expect(store.getState()).toBe(first)
+    const seen: unknown[] = []
+    store.subscribe((s) => seen.push(s))
+    store.setLocale('es') // same locale, but preference changes
+    const second = store.getState()
+    expect(second).not.toBe(first)
+    expect(seen[0]).toBe(second)
+    store.setLocale('es') // no change
+    expect(store.getState()).toBe(second)
+    store.setLocale('en')
+    expect(store.getState()).not.toBe(second)
+    expect(store.getState()).toBe(store.getState())
+  })
+
   it('unsubscribe stops notifications', () => {
     const store = createLocaleStore({ ...base, preferences: () => ['es'], storage: memoryStorage() })
     const listener = vi.fn()

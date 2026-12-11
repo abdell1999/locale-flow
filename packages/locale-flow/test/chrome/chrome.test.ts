@@ -1,0 +1,275 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createExtensionLocale, formatMessage, loadMessages, registerLocaleRelay, type ChromeMessages,
+} from '../../src/chrome/index'
+import { memoryStorage } from '../../src/core/storage'
+
+const g = globalThis as any
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const files: Record<string, ChromeMessages> = {
+  en: {
+    title: { message: 'Title' },
+    onlyEn: { message: 'Only in English' },
+    count: { message: '$1 of $2' },
+  },
+  es: {
+    title: { message: 'Título' },
+    count: { message: '$1 de $2' },
+  },
+  fr: {
+    title: { message: 'Titre' },
+  },
+}
+
+let delays: Record<string, number[]> = {}
+let fetchMock: ReturnType<typeof vi.fn>
+
+function stubBrowser(opts: { uiLanguage?: string } = {}) {
+  const listeners = new Set<(...args: any[]) => any>()
+  const getMessage = vi.fn((key: string, subs?: string[]) => {
+    if (key === 'fromChrome') return 'Chrome text'
+    if (key === 'withSubs') return `subs:${(subs ?? []).join(',')}`
+    return ''
+  })
+  g.browser = {
+    runtime: {
+      getURL: (path: string) => `chrome-extension://abc/${path}`,
+      sendMessage: vi.fn(
+        (message: unknown) =>
+          new Promise((resolve, reject) => {
+            for (const listener of listeners) {
+              let done = false
+              const result = listener(message, {}, (response: unknown) => {
+                done = true
+                resolve(response)
+              })
+              if (result === true || done) return
+              if (result && typeof result.then === 'function') {
+                result.then(resolve, reject)
+                return
+              }
+            }
+            reject(new Error('Could not establish connection. Receiving end does not exist.'))
+          }),
+      ),
+      onMessage: {
+        addListener: (l: any) => listeners.add(l),
+        removeListener: (l: any) => listeners.delete(l),
+        hasListener: (l: any) => listeners.has(l),
+      },
+    },
+    i18n: {
+      getMessage,
+      getUILanguage: () => opts.uiLanguage ?? 'en',
+    },
+    storage: {},
+  }
+  return { getMessage, listeners }
+}
+
+beforeEach(() => {
+  delays = {}
+  fetchMock = vi.fn(async (url: string) => {
+    const m = /_locales\/([^/]+)\/messages\.json$/.exec(String(url))
+    const locale = m?.[1]
+    const ms = locale ? delays[locale]?.shift() : undefined
+    if (ms) await wait(ms)
+    if (!locale || !files[locale]) return new Response('not found', { status: 404 })
+    return new Response(JSON.stringify(files[locale]), { status: 200 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  document.documentElement.lang = 'xx'
+})
+
+afterEach(() => {
+  delete g.browser
+  delete g.chrome
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('formatMessage', () => {
+  it('replaces named placeholders, positional substitutions and $$', () => {
+    expect(formatMessage({ message: 'Hi $USER$, $$5', placeholders: { user: { content: '$1' } } }, 'Ana')).toBe('Hi Ana, $5')
+    expect(formatMessage({ message: '$1 of $2' }, [1, 3])).toBe('1 of 3')
+  })
+
+  it('missing substitutions become empty, unknown placeholders stay, substitutions are not re-expanded', () => {
+    expect(formatMessage({ message: '[$1|$2]' }, 'a')).toBe('[a|]')
+    expect(formatMessage({ message: 'x $NOPE$ y' })).toBe('x $NOPE$ y')
+    expect(formatMessage({ message: '$1 $2' }, ['$2', 'b'])).toBe('$2 b')
+    expect(formatMessage({ message: '$Name$!', placeholders: { NAME: { content: 'Bo' } } })).toBe('Bo!')
+  })
+})
+
+describe('loadMessages', () => {
+  it('page context fetches the file through runtime.getURL', async () => {
+    stubBrowser()
+    expect(await loadMessages('es', 'page')).toEqual(files.es)
+    expect(fetchMock).toHaveBeenCalledWith('chrome-extension://abc/_locales/es/messages.json')
+  })
+
+  it('returns null on 404, missing API, bad locale or rejected sendMessage', async () => {
+    expect(await loadMessages('es', 'page')).toBeNull()
+    stubBrowser()
+    expect(await loadMessages('de', 'page')).toBeNull()
+    expect(await loadMessages('../secret', 'page')).toBeNull()
+    expect(await loadMessages('es', 'content')).toBeNull()
+  })
+})
+
+describe('createExtensionLocale', () => {
+  it('system preference uses i18n.getMessage and never fetches', async () => {
+    const { getMessage } = stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'] })
+    await loc.ready
+    expect(loc.t('fromChrome')).toBe('Chrome text')
+    expect(loc.t('withSubs', ['a', 2])).toBe('subs:a,2')
+    expect(getMessage).toHaveBeenLastCalledWith('withSubs', ['a', '2'])
+    expect(loc.t('nothing')).toBe('nothing')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('chosen locale: es -> en -> getMessage -> key', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('es') })
+    await loc.ready
+    expect(loc.t('title')).toBe('Título')
+    expect(loc.t('count', [2, 5])).toBe('2 de 5')
+    expect(loc.t('onlyEn')).toBe('Only in English')
+    expect(loc.t('fromChrome')).toBe('Chrome text')
+    expect(loc.t('missing')).toBe('missing')
+  })
+
+  it('loads the default locale once when it is the chosen one', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('en') })
+    await loc.ready
+    expect(loc.t('title')).toBe('Title')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('es 404 falls back to en without throwing', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'de'], storage: memoryStorage('de') })
+    await loc.ready
+    expect(() => loc.t('title')).not.toThrow()
+    expect(loc.t('title')).toBe('Title')
+  })
+
+  it('content context without a relay falls back to getMessage', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('es'), context: 'content' })
+    await loc.ready
+    expect(loc.t('fromChrome')).toBe('Chrome text')
+    expect(loc.t('title')).toBe('title')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('content context gets messages through the relay and leaves document lang alone', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('es'), context: 'content' })
+    await loc.ready
+    expect(loc.t('title')).toBe('Título')
+    expect(loc.t('onlyEn')).toBe('Only in English')
+    expect(g.browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'locale-flow:messages', locale: 'es' })
+    expect(document.documentElement.lang).toBe('xx')
+    off()
+  })
+
+  it('page context sets document lang', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('es') })
+    await loc.ready
+    expect(document.documentElement.lang).toBe('es')
+  })
+
+  it('subscribe fires after the new messages are loaded', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'] })
+    await loc.ready
+    const seen: string[] = []
+    loc.subscribe(() => seen.push(loc.t('title')))
+    loc.store.setLocale('es')
+    expect(seen).toEqual([])
+    await wait(5)
+    expect(seen).toEqual(['Título'])
+    loc.store.setLocale('system')
+    expect(seen).toEqual(['Título', 'title'])
+  })
+
+  it('isolates listener errors', async () => {
+    stubBrowser()
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const loc = createExtensionLocale({ available: ['en', 'es'] })
+    await loc.ready
+    const ok = vi.fn()
+    loc.subscribe(() => {
+      throw new Error('boom')
+    })
+    loc.subscribe(ok)
+    loc.store.setLocale('system')
+    loc.store.setLocale('es')
+    await wait(5)
+    expect(ok).toHaveBeenCalled()
+    expect(err).toHaveBeenCalled()
+  })
+
+  it('switching es -> en -> es quickly ends on es', async () => {
+    stubBrowser()
+    delays = { es: [20] }
+    const loc = createExtensionLocale({ available: ['en', 'es'] })
+    await loc.ready
+    loc.store.setLocale('es')
+    loc.store.setLocale('en')
+    loc.store.setLocale('es')
+    await wait(40)
+    expect(loc.t('title')).toBe('Título')
+  })
+
+  it('ignores a late response for a locale that is no longer current', async () => {
+    stubBrowser()
+    delays = { fr: [30] }
+    const loc = createExtensionLocale({ available: ['en', 'es', 'fr'] })
+    await loc.ready
+    const listener = vi.fn()
+    loc.subscribe(listener)
+    loc.store.setLocale('fr')
+    loc.store.setLocale('es')
+    await wait(50)
+    expect(loc.t('title')).toBe('Título')
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('ready resolves even when everything fails', async () => {
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('es') })
+    await expect(loc.ready).resolves.toBeUndefined()
+    expect(loc.t('title')).toBe('title')
+  })
+})
+
+describe('registerLocaleRelay', () => {
+  it('answers only locale-flow messages and validates the locale', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'en' })).toEqual(files.en)
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: '../x' })).toBeNull()
+    await expect(g.browser.runtime.sendMessage({ type: 'other' })).rejects.toThrow('Receiving end does not exist')
+    off()
+    await expect(g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'en' })).rejects.toThrow()
+  })
+
+  it('returns a promise when no sendResponse is given', async () => {
+    let listener: any
+    g.chrome = { runtime: { onMessage: { addListener: (l: any) => (listener = l), removeListener: () => {} }, getURL: (p: string) => p } }
+    registerLocaleRelay()
+    const result = listener({ type: 'locale-flow:messages', locale: 'es' }, {})
+    expect(await result).toEqual(files.es)
+  })
+
+  it('is a no-op without the extension API', () => {
+    expect(() => registerLocaleRelay()()).not.toThrow()
+  })
+})

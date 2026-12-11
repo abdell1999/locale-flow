@@ -1,12 +1,9 @@
+import { extensionApi } from './extension-api'
+
 export interface LocaleStorage<T = string> {
   get(): T | null | undefined | Promise<T | null | undefined>
   set(value: T): void | Promise<void>
   watch?(listener: (value: T | null | undefined) => void): () => void
-}
-
-function extensionApi(): any {
-  const g = globalThis as any
-  return g.browser ?? g.chrome
 }
 
 /** In-memory storage. Notifies watchers on every set. */

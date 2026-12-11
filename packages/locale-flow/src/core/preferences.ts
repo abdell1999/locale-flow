@@ -1,9 +1,5 @@
+import { extensionApi } from './extension-api'
 import { normalizeTag } from './tags'
-
-function extensionApi(): any {
-  const g = globalThis as any
-  return g.browser ?? g.chrome
-}
 
 function clean(list: unknown): string[] {
   if (!Array.isArray(list)) return []

@@ -54,6 +54,7 @@
     "build": "tsup",
     "test": "tsup && vitest run",
     "typecheck": "tsc --noEmit",
+    "lint": "publint && attw --pack . --profile esm-only",
     "lint:pkg": "publint && attw --pack . --profile esm-only"
   },
   "peerDependencies": {

@@ -1,0 +1,349 @@
+# locale-flow
+
+Choose, remember and apply the user's language. A small framework-free core, adapters for Vue, Nuxt, React, Angular and browser extensions, and a checker for translation files.
+
+It is not a translation engine. It picks the language, saves the choice, sets `<html lang dir>` and tells your i18n library to switch. The translating stays with vue-i18n, i18next, ngx-translate or `chrome.i18n`. The checker reads your translation files and reports problems; it never changes them.
+
+Zero runtime dependencies. ESM only, with types. Node 20 or later for the checker and the CLI.
+
+## Install
+
+```sh
+npm install locale-flow
+```
+
+Frameworks are optional peer dependencies: `vue ^3.4`, `nuxt ^3 || ^4`, `react >=18`, `@angular/core >=17` with `rxjs >=7`. Install only the one you use.
+
+| Import | What it is |
+| --- | --- |
+| `locale-flow` | Core: `pickLocale`, `createLocaleStore`, storages, `localeOptions` |
+| `locale-flow/check` | Translation file checker and the `expectLocales` test helper |
+| `locale-flow/vue` | `createLocalePlugin`, `useLocale` |
+| `locale-flow/nuxt` | Nuxt module, `localeRedirectScript`, `alternateLinks` |
+| `locale-flow/react` | `LocaleProvider`, `useLocale` |
+| `locale-flow/angular` | `provideLocaleFlow`, `injectLocale` |
+| `locale-flow/chrome` | `createExtensionLocale`, `registerLocaleRelay`, `formatMessage` |
+
+The `locale-flow` binary runs the checker from the command line.
+
+## How the language is picked
+
+`pickLocale` returns one entry of your `available` list, written exactly as you wrote it there. The order is:
+
+1. The saved choice, if it is one of `available`. The system value (`'system'` by default) is ignored here.
+2. Then each browser preference in order, and for each one:
+   1. an alias you defined for it;
+   2. an exact match, ignoring case and `_` versus `-`;
+   3. the same language: the bare code if you ship it (`de`), otherwise the first regional variant you ship (`de-CH`).
+3. If nothing matched, the `fallback` (`'en'` by default) if it is available, otherwise the first entry of `available`.
+
+Chinese is matched by script. `zh-TW`, `zh-HK` and `zh-MO` are Traditional (`Hant`); any other `zh` is Simplified (`Hans`); an explicit script such as `zh-Hant` must match as well. A Traditional preference never lands on a Simplified locale.
+
+```ts
+import { pickLocale } from 'locale-flow'
+
+// de-AT is not shipped, but its language is: it lands on `de`.
+pickLocale({ preferences: ['de-AT', 'en-US'], available: ['de', 'en'] }) // 'de'
+
+// zh-TW is Traditional, zh-CN is Simplified: no match, so the fallback.
+pickLocale({ preferences: ['zh-TW'], available: ['en', 'zh-CN'] }) // 'en'
+```
+
+Garbage in `preferences` (`''`, `'*'`, `'en-'`, `null`) is skipped and never throws. `aliases` maps a preference to one of your locales, for example `{ no: 'nb' }`.
+
+To run the same rules in an inline script before the app loads, `pickLocaleScript(options)` returns the source of a `(saved, preferences) => locale` function.
+
+## The store
+
+```ts
+import { createLocaleStore, localStorageStorage } from 'locale-flow'
+
+const store = createLocaleStore({
+  available: ['en', 'es', 'ar'],
+  storage: localStorageStorage('my-app:locale'),
+  onChange: (state) => console.log(state.locale),
+})
+
+store.getState()      // { locale: 'es', preference: 'system' }
+store.setLocale('ar') // saves the choice and updates the state
+store.setLocale('system') // go back to following the browser
+await store.ready     // the saved value has been read; never rejects
+```
+
+- `getState()` returns `{ locale, preference }`. `locale` is the entry of `available` in use. `preference` is the saved entry, or the system value.
+- `subscribe(listener)` returns an unsubscribe function. `onChange` receives the same states.
+- `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError`. If it runs before `ready` resolves, the user's choice wins over the late storage read.
+- `available` is the list you passed. `localeOptions(available)` gives `{ code, name }[]` for a language picker, each language named in its own language (`names` overrides a name).
+- `documentLang` (on by default) sets `<html lang>` and `dir` (`rtl` for `ar`, `he`, `fa`, `ur`). Pass `false` to leave the document alone.
+- `destroy()` stops watching the storage.
+
+If the storage throws or rejects (Safari private mode, cookies disabled), the store still picks a locale, `ready` still resolves and `setLocale` still updates the state.
+
+### Storages
+
+| Storage | Notes |
+| --- | --- |
+| `localStorageStorage(key)` | Follows changes from other tabs |
+| `cookieStorage(name, { maxAge, path, sameSite })` | One year, `Path=/`, `SameSite=Lax` by default |
+| `memoryStorage(initial?)` | Default when you pass none; handy in tests |
+| `extensionStorage(key, 'local' \| 'sync')` | `chrome.storage` or `browser.storage`; follows changes |
+| `fieldStorage(storage, field)` | One string field of an object storage |
+| your own | Any `{ get, set, watch? }`, sync or async |
+
+### Keeping an existing key and `'auto'`
+
+If your app already saves its language under its own key, with its own word for "follow the browser", keep both. `systemValue` is the word, `fieldStorage` reads one field of an existing settings object and keeps the other fields when it writes.
+
+```ts
+import { createLocaleStore, fieldStorage, localStorageStorage } from 'locale-flow'
+
+// Existing data: localStorage['settings'] = '{"theme":"dark","lang":"auto"}'
+const settings = localStorageStorage('settings')
+const json = {
+  get: async () => JSON.parse((await settings.get()) ?? '{}') as Record<string, unknown>,
+  set: async (value: Record<string, unknown>) => settings.set(JSON.stringify(value)),
+}
+
+const store = createLocaleStore({
+  available: ['en', 'es'],
+  systemValue: 'auto',
+  storage: fieldStorage(json, 'lang'),
+})
+```
+
+## Checking translation files
+
+Three layouts are supported. The format is detected from the folder, or set with `format`.
+
+| Format | Layout |
+| --- | --- |
+| `json` | `dir/en.json`, `dir/es.json` |
+| `namespaced` | `dir/en/common.json`, `dir/es/common.json` |
+| `chrome` | `_locales/en/messages.json`, `_locales/es/messages.json` |
+
+The rules:
+
+- Errors: `missing-key`, `extra-key` (unless `allowExtraKeys`), `empty`, `placeholder-mismatch` (`{name}`, or `$1` and `$NAME$` in Chrome files), `unreadable-file` (invalid JSON), `missing-base`, `missing-default-locale` (Chrome).
+- Options that add errors: `plurals` (the number of `|` forms must match the base, except single-form languages such as `zh`, `ja`, `ko`) gives `plural-count`; `vueSyntax` reports an unescaped `{`, `}`, `@` or `|` for vue-i18n.
+- Warnings: `untranslated` (same text as the base, `ignore` skips listed texts), `unknown-chrome-locale`.
+
+### In a test
+
+`expectLocales` works in any test runner. It prints warnings and throws one error listing every error problem.
+
+```ts
+import { it } from 'vitest'
+import { expectLocales } from 'locale-flow/check'
+
+it('translations are consistent', async () => {
+  await expectLocales({ dir: 'src/locales', base: 'en', plurals: true, vueSyntax: true })
+})
+```
+
+`checkLocales` takes the same options and returns `{ problems, errors, warnings }` if you want to handle the result yourself.
+
+### On the command line
+
+```sh
+npx locale-flow check src/locales --base en --plurals --vue-syntax
+```
+
+Options: `--format json|namespaced|chrome`, `--allow-extra`, `--plurals`, `--vue-syntax`, `--untranslated`, `--default-locale <code>`.
+
+Exit codes: `0` no errors (warnings are fine), `1` at least one error or an unreadable directory, `2` wrong usage.
+
+## Vue
+
+```ts
+import { createApp } from 'vue'
+import { createI18n } from 'vue-i18n'
+import { cookieStorage } from 'locale-flow'
+import { createLocalePlugin } from 'locale-flow/vue'
+
+const i18n = createI18n({ legacy: false, locale: 'en', messages })
+
+createApp(App)
+  .use(i18n)
+  .use(createLocalePlugin({ available: ['en', 'es'], storage: cookieStorage('locale'), i18n }))
+  .mount('#app')
+```
+
+`i18n` can be a legacy or a composition instance. Its `locale` follows the store, and changing `i18n.global.locale` yourself updates the store. Without `i18n` the plugin only provides the state.
+
+```vue
+<script setup lang="ts">
+import { useLocale } from 'locale-flow/vue'
+const { locale, preference, setLocale, options } = useLocale()
+</script>
+
+<template>
+  <select :value="preference" @change="setLocale(($event.target as HTMLSelectElement).value)">
+    <option value="system">Automatic</option>
+    <option v-for="o in options" :key="o.code" :value="o.code">{{ o.name }}</option>
+  </select>
+</template>
+```
+
+`locale` and `preference` are read-only refs.
+
+## Nuxt
+
+The module sits on top of `@nuxtjs/i18n`, whose `localeCodes` are the available locales.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@nuxtjs/i18n', 'locale-flow/nuxt'],
+  localeFlow: { mode: 'after-hydration', storage: 'cookie', key: 'locale-flow' },
+})
+```
+
+It adds an auto-imported `useLocale()` with the same shape as the Vue one. Other options: `fallback`, `systemValue`, `aliases`, `cookie`.
+
+**`after-hydration`** (default) is for `no_prefix` sites that are prerendered or rendered in one language. The HTML is built in that language. Once the app has mounted, the module reads the saved choice or the browser languages and calls `$i18n.setLocale`, so hydration still matches the HTML.
+
+**`prefix`** is for `prefix` and `prefix_except_default`. The URL decides the language. In this mode `useLocale().setLocale()` only saves the choice. A language switcher should navigate with `switchLocalePath` from `@nuxtjs/i18n`; the module then saves the locale of the route you land on.
+
+For a prefixed site, the root page can send returning visitors to their language. Put `localeRedirectScript` in the head of `/`:
+
+```ts
+import { localeRedirectScript } from 'locale-flow/nuxt'
+
+useHead({
+  script: [{
+    innerHTML: localeRedirectScript({
+      available: ['en', 'es'],
+      storageKey: 'locale-flow',      // the module's `key`
+      storage: 'cookie',
+      defaultLocale: 'en',            // only for prefix_except_default: no redirect when it is the pick
+    }),
+  }],
+})
+```
+
+It reads the saved locale or the browser languages and calls `location.replace(base + locale + '/')`. `base` defaults to `/`.
+
+`alternateLinks` builds the `hreflang` links, with `x-default`:
+
+```ts
+import { alternateLinks } from 'locale-flow/nuxt'
+
+useHead({
+  link: alternateLinks({
+    siteUrl: 'https://example.com',
+    path: '/about',
+    locales: [{ code: 'en', prefix: '' }, { code: 'es', prefix: '/es' }],
+    xDefault: '/about',
+  }),
+})
+```
+
+## React
+
+```tsx
+import i18next from 'i18next'
+import { createLocaleStore, localStorageStorage } from 'locale-flow'
+import { LocaleProvider, useLocale } from 'locale-flow/react'
+
+const store = createLocaleStore({
+  available: ['en', 'es'],
+  storage: localStorageStorage('locale'),
+  onChange: (state) => i18next.changeLanguage(state.locale),
+})
+void store.ready.then((state) => i18next.changeLanguage(state.locale))
+
+root.render(
+  <LocaleProvider store={store}>
+    <App />
+  </LocaleProvider>,
+)
+
+function Picker() {
+  const { preference, setLocale, options } = useLocale()
+  return (
+    <select value={preference} onChange={(e) => setLocale(e.target.value)}>
+      <option value="system">Automatic</option>
+      {options.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}
+    </select>
+  )
+}
+```
+
+`useLocale()` re-renders when the state changes. You can also pass the store directly: `useLocale(store)`.
+
+## Angular
+
+```ts
+// app.config.ts
+import { inject, provideAppInitializer } from '@angular/core'
+import { TranslateService } from '@ngx-translate/core'
+import { localStorageStorage } from 'locale-flow'
+import { injectLocale, provideLocaleFlow } from 'locale-flow/angular'
+import { firstValueFrom, skip } from 'rxjs'
+
+export const appConfig = {
+  providers: [
+    provideLocaleFlow({ available: ['en', 'es', 'ar'], storage: localStorageStorage('app:locale') }),
+    provideAppInitializer(async () => {
+      const translate = inject(TranslateService)
+      const l = injectLocale()
+      await l.store.ready
+      const first = firstValueFrom(translate.use(l.locale()))
+      l.locale$.pipe(skip(1)).subscribe((locale) => translate.use(locale))
+      await first
+    }),
+  ],
+}
+```
+
+`injectLocale()` returns `locale` and `preference` (signals), `locale$` (an observable that emits the current value on subscribe), `setLocale`, `options` and `store`. The store is destroyed with the injector. The initializer above waits for the saved choice and its translations, so the first render is already in the right language. A full app is in [`examples/angular-app`](../../examples/angular-app).
+
+## Browser extensions
+
+`createExtensionLocale` uses the extension's UI language and the navigator languages as preferences, and `chrome.i18n` for the messages.
+
+```ts
+import { createExtensionLocale } from 'locale-flow/chrome'
+import { extensionStorage } from 'locale-flow'
+
+export const i18n = createExtensionLocale({
+  available: ['en', 'es', 'pt_BR'],
+  defaultLocale: 'en',               // the manifest's default_locale
+  storage: extensionStorage('locale', 'sync'),
+})
+
+await i18n.ready
+i18n.t('greeting', 'Ana')            // $1 in messages.json
+i18n.subscribe(() => render())       // after the messages of a new locale have loaded
+i18n.store.setLocale('es')
+```
+
+- While the preference is the system value, `t()` is `chrome.i18n.getMessage`. After the user chooses a language, `t()` loads that locale's `_locales/<locale>/messages.json`. It looks in the chosen locale, then in `defaultLocale`, then in `chrome.i18n`, and finally returns the key. It never throws.
+- Locale names such as `pt-BR` map to the `pt_BR` folder.
+- Placeholders, `$1` to `$9` and `$$` follow chrome.i18n. `formatMessage(entry, substitutions)` exposes that formatting.
+- Content scripts get the messages from the background. Create the store with `context: 'content'` and register the relay once in the background script:
+
+```ts
+// background.ts
+import { registerLocaleRelay } from 'locale-flow/chrome'
+registerLocaleRelay()
+
+// content.ts
+const i18n = createExtensionLocale({ available: ['en', 'es'], context: 'content', storage: extensionStorage('locale', 'sync') })
+```
+
+With `context: 'content'` the store never touches the page's document.
+
+## Development
+
+```sh
+pnpm install
+pnpm test
+pnpm typecheck
+pnpm build
+pnpm lint
+```
+
+## License
+
+MIT, by Abdellah (abdell1999).

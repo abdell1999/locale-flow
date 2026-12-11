@@ -10,6 +10,9 @@
     "directory": "packages/locale-flow"
   },
   "type": "module",
+  "bin": {
+    "locale-flow": "./dist/cli.js"
+  },
   "sideEffects": false,
   "files": [
     "dist"

@@ -19,3 +19,23 @@ export async function checkLocales(
     warnings: problems.filter((p) => p.severity === 'warning').length,
   }
 }
+
+function describeProblem(p: LocaleProblem, withCode: boolean): string {
+  const where = p.file ? `${p.locale}/${p.file}` : p.locale
+  const key = p.key ? ` ${p.key}` : ''
+  return `${where}${key}: ${p.message}${withCode ? ` (${p.code})` : ''}`
+}
+
+/** Test helper: throws listing every error, warns for warnings, resolves when clean. */
+export async function expectLocales(
+  options: CheckOptions & { dir: string; format?: LocaleFormat },
+): Promise<void> {
+  const result = await checkLocales(options)
+  for (const p of result.problems) {
+    if (p.severity === 'warning') console.warn(describeProblem(p, true))
+  }
+  if (result.errors > 0) {
+    const lines = result.problems.filter((p) => p.severity === 'error').map((p) => describeProblem(p, true))
+    throw new Error(`locale-flow: ${result.errors} error(s) in ${options.dir}\n${lines.map((l) => `  ${l}`).join('\n')}`)
+  }
+}

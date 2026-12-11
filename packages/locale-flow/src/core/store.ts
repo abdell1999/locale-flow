@@ -1,0 +1,172 @@
+import { applyDocumentLang } from './document'
+import { pickLocale } from './pick'
+import { browserPreferences } from './preferences'
+import { memoryStorage, type LocaleStorage } from './storage'
+import { normalizeTag } from './tags'
+
+export interface LocaleState {
+  /** Entry of `available` in use. */
+  locale: string
+  /** `systemValue` or the saved entry of `available`. */
+  preference: string
+}
+
+export interface LocaleStoreOptions {
+  available: readonly string[]
+  /** Default `'en'`. */
+  fallback?: string
+  aliases?: Record<string, string>
+  /** Saved value meaning "follow the system". Default `'system'`. */
+  systemValue?: string
+  /** Default `memoryStorage()`. */
+  storage?: LocaleStorage<string>
+  /** Default `browserPreferences`. */
+  preferences?: () => readonly (string | null | undefined)[]
+  /** Set `<html lang dir>`. `true` (default) uses the global document when present. */
+  documentLang?: boolean | Document
+  onChange?: (state: LocaleState) => void
+}
+
+export interface LocaleStore {
+  getState(): LocaleState
+  /** An entry of `available` (compared normalized) or `systemValue`; otherwise throws `RangeError`. */
+  setLocale(value: string): void
+  subscribe(listener: (state: LocaleState) => void): () => void
+  /** Resolves once the saved value has been read. Never rejects. */
+  ready: Promise<LocaleState>
+  /** Stops watching the storage. */
+  destroy(): void
+}
+
+export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
+  const available = Array.isArray(options.available) ? options.available : []
+  const systemValue = typeof options.systemValue === 'string' ? options.systemValue : 'system'
+  const storage = options.storage ?? memoryStorage<string>()
+  const getPreferences = options.preferences ?? (() => browserPreferences())
+  const listeners = new Set<(state: LocaleState) => void>()
+
+  const docOption = options.documentLang ?? true
+  const applyDoc = (locale: string) => {
+    if (docOption === false) return
+    if (docOption === true) {
+      const doc = (globalThis as { document?: Document }).document
+      if (doc) applyDocumentLang(locale, doc)
+    } else {
+      applyDocumentLang(locale, docOption)
+    }
+  }
+
+  /** Entry of `available` matching `value` (normalized), or undefined. */
+  const findAvailable = (value: unknown): string | undefined => {
+    if (typeof value !== 'string') return undefined
+    const n = normalizeTag(value)
+    if (!n) return undefined
+    return available.find((a) => normalizeTag(a) === n)
+  }
+
+  const compute = (saved: string | undefined): LocaleState => {
+    let preferences: readonly (string | null | undefined)[] = []
+    try {
+      const p = getPreferences()
+      if (Array.isArray(p)) preferences = p
+    } catch {
+      // ignore: treat as no preferences
+    }
+    const locale = pickLocale({
+      saved: saved ?? null,
+      preferences,
+      available,
+      fallback: options.fallback,
+      aliases: options.aliases,
+      systemValue,
+    })
+    return { locale, preference: saved ?? systemValue }
+  }
+
+  let state = compute(undefined)
+  applyDoc(state.locale)
+
+  const notify = () => {
+    const snapshot = { ...state }
+    const all = options.onChange ? [options.onChange, ...listeners] : [...listeners]
+    for (const listener of all) {
+      try {
+        listener(snapshot)
+      } catch (err) {
+        console.error('[locale-flow] locale listener failed:', err)
+      }
+    }
+  }
+
+  /** Recompute from a saved value (an available entry, or anything else = no saved choice). */
+  const applySaved = (value: unknown) => {
+    const next = compute(findAvailable(value))
+    if (next.locale === state.locale && next.preference === state.preference) return
+    state = next
+    applyDoc(state.locale)
+    notify()
+  }
+
+  // Set once the user (or another tab) has chosen; a late initial read must not override it.
+  let overridden = false
+  let destroyed = false
+
+  let unwatch: (() => void) | undefined
+  try {
+    unwatch = storage.watch?.((value) => {
+      if (destroyed) return
+      overridden = true
+      applySaved(value)
+    })
+  } catch {
+    unwatch = undefined
+  }
+
+  const ready: Promise<LocaleState> = Promise.resolve()
+    .then(() => storage.get())
+    .then(
+      (value) => {
+        if (!overridden && !destroyed) applySaved(value)
+      },
+      () => {
+        // ignore: unreadable storage means no saved choice
+      },
+    )
+    .then(() => ({ ...state }))
+
+  return {
+    getState: () => ({ ...state }),
+    setLocale(value) {
+      let stored: string | undefined
+      if (typeof value === 'string' && value === systemValue) stored = systemValue
+      else stored = findAvailable(value)
+      if (stored === undefined) throw new RangeError(`[locale-flow] Unknown locale: ${String(value)}`)
+      overridden = true
+      try {
+        const result = storage.set(stored)
+        if (result && typeof (result as Promise<void>).then === 'function') {
+          ;(result as Promise<void>).then(undefined, () => {})
+        }
+      } catch {
+        // ignore: the state still changes for this session
+      }
+      applySaved(stored)
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    ready,
+    destroy() {
+      destroyed = true
+      try {
+        unwatch?.()
+      } catch {
+        // ignore
+      }
+      unwatch = undefined
+    },
+  }
+}

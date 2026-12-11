@@ -6,3 +6,7 @@ export {
   memoryStorage, localStorageStorage, cookieStorage, extensionStorage, fieldStorage,
 } from './core/storage'
 export type { LocaleStorage } from './core/storage'
+export { createLocaleStore } from './core/store'
+export type { LocaleStore, LocaleState, LocaleStoreOptions } from './core/store'
+export { applyDocumentLang, isRtl } from './core/document'
+export { localeOptions } from './core/options'

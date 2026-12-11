@@ -254,8 +254,14 @@ describe('registerLocaleRelay', () => {
   it('answers only locale-flow messages and validates the locale', async () => {
     stubBrowser()
     const off = registerLocaleRelay()
-    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'en' })).toEqual(files.en)
-    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: '../x' })).toBeNull()
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'en' })).toEqual({
+      type: 'locale-flow:messages:reply',
+      messages: files.en,
+    })
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: '../x' })).toEqual({
+      type: 'locale-flow:messages:reply',
+      messages: null,
+    })
     await expect(g.browser.runtime.sendMessage({ type: 'other' })).rejects.toThrow('Receiving end does not exist')
     off()
     await expect(g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'en' })).rejects.toThrow()
@@ -266,10 +272,57 @@ describe('registerLocaleRelay', () => {
     g.chrome = { runtime: { onMessage: { addListener: (l: any) => (listener = l), removeListener: () => {} }, getURL: (p: string) => p } }
     registerLocaleRelay()
     const result = listener({ type: 'locale-flow:messages', locale: 'es' }, {})
-    expect(await result).toEqual(files.es)
+    expect(await result).toEqual({ type: 'locale-flow:messages:reply', messages: files.es })
   })
 
   it('is a no-op without the extension API', () => {
     expect(() => registerLocaleRelay()()).not.toThrow()
+  })
+})
+
+describe('fix wave: chrome', () => {
+  it('formatMessage does not treat $1$ in $1$UNIT$ as a named placeholder', () => {
+    expect(formatMessage({ message: '$1$UNIT$', placeholders: { unit: { content: 'kg' } } }, 5)).toBe('5kg')
+    expect(formatMessage({ message: '$2$1$' }, ['a', 'b'])).toBe('ba$')
+  })
+
+  it('content side ignores a reply that is not the relay shape', async () => {
+    const { listeners } = stubBrowser()
+    listeners.add((_m: unknown, _s: unknown, send: (r: unknown) => void) => {
+      send({ title: { message: 'Foreign' } })
+      return true
+    })
+    expect(await loadMessages('es', 'content')).toBeNull()
+  })
+
+  it('content side accepts the wrapped relay reply', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    expect(await loadMessages('es', 'content')).toEqual(files.es)
+    off()
+  })
+
+  it('an unanswered relay times out to null and ready still resolves', async () => {
+    const { listeners } = stubBrowser()
+    // Another background listener that claims every message and never answers.
+    listeners.add(() => true)
+    const loc = createExtensionLocale({
+      available: ['en', 'es'], storage: memoryStorage('es'), context: 'content', relayTimeout: 20,
+    })
+    await expect(loc.ready).resolves.toBeUndefined()
+    expect(loc.t('fromChrome')).toBe('Chrome text')
+  })
+
+  it('loadMessages content times out after 4 s by default', async () => {
+    vi.useFakeTimers()
+    try {
+      const { listeners } = stubBrowser()
+      listeners.add(() => true)
+      const result = loadMessages('es', 'content')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(await result).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

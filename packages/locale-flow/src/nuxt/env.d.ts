@@ -4,8 +4,19 @@ declare module '#app' {
   export interface LocaleFlowNuxtApp {
     vueApp: App
     $i18n?: unknown
+    ssrContext?: unknown
     hook(name: 'app:mounted', fn: () => unknown): unknown
   }
-  export function defineNuxtPlugin<T>(plugin: (nuxtApp: LocaleFlowNuxtApp) => T): (nuxtApp: LocaleFlowNuxtApp) => T
+  export interface LocaleFlowNuxtPlugin<T> {
+    name?: string
+    dependsOn?: string[]
+    setup: (nuxtApp: LocaleFlowNuxtApp) => T
+  }
+  export function defineNuxtPlugin<T>(plugin: LocaleFlowNuxtPlugin<T>): LocaleFlowNuxtPlugin<T>
   export function useRuntimeConfig(): { public: { localeFlow?: Record<string, unknown> } }
+}
+
+interface ImportMeta {
+  /** Replaced by Nuxt at build time; absent elsewhere. */
+  readonly server?: boolean
 }

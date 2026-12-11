@@ -34,12 +34,17 @@ const nuxtModule: NuxtModule<ModuleOptions> = defineNuxtModule<ModuleOptions>({
     publicConfig.localeFlow = { ...(publicConfig.localeFlow as object | undefined), ...options }
 
     const { resolve } = createResolver(import.meta.url)
-    addPlugin({ src: resolve('./runtime/plugin'), mode: 'client' })
+    // Universal: on the server it only provides useLocale() from $i18n. Appended (and `dependsOn`
+    // in the plugin) so it runs after @nuxtjs/i18n has defined $i18n.
+    addPlugin({ src: resolve('./runtime/plugin') }, { append: true })
     addImports({ name: 'useLocale', from: 'locale-flow/vue' })
+    // The runtime plugin imports #app, so Nuxt must transform it.
+    const build = (nuxt.options.build ||= {} as typeof nuxt.options.build)
+    build.transpile = [...(build.transpile ?? []), resolve('./runtime')]
     // Pre-bundled in dev, the auto-import and the runtime plugin could get two copies of the injection key.
     const vite = (nuxt.options.vite ||= {})
     const optimizeDeps = (vite.optimizeDeps ||= {})
-    optimizeDeps.exclude = [...(optimizeDeps.exclude ?? []), 'locale-flow']
+    optimizeDeps.exclude = [...(optimizeDeps.exclude ?? []), 'locale-flow', 'locale-flow/vue']
   },
 })
 

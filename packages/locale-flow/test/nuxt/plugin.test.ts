@@ -35,10 +35,20 @@ function setLanguages(list: string[]) {
   Object.defineProperty(globalThis.navigator, 'languages', { value: list, configurable: true })
 }
 
-function setup(opts: { locale?: string; codes?: string[] | Ref<string[]>; i18n?: false } = {}) {
+type PluginDef = { name: string; dependsOn: string[]; setup(app: unknown): void }
+const def = plugin as unknown as PluginDef
+
+function setup(
+  opts: { locale?: string; codes?: string[] | Ref<string[]>; i18n?: false; server?: boolean; rejectFirst?: boolean } = {},
+) {
   const hooks: Record<string, Hook[]> = {}
   const locale = ref(opts.locale ?? 'es')
+  let rejectNext = !!opts.rejectFirst
   const setLocale = vi.fn(async (code: string) => {
+    if (rejectNext) {
+      rejectNext = false
+      throw new Error('messages failed to load')
+    }
     locale.value = code
   })
   const i18n = { localeCodes: opts.codes ?? ['es', 'en'], locale, setLocale }
@@ -54,11 +64,12 @@ function setup(opts: { locale?: string; codes?: string[] | Ref<string[]>; i18n?:
   const nuxtApp = {
     vueApp,
     ...(opts.i18n === false ? {} : { $i18n: i18n }),
+    ...(opts.server ? { ssrContext: {} } : {}),
     hook: (name: string, fn: Hook) => {
       ;(hooks[name] ||= []).push(fn)
     },
   }
-  ;(plugin as unknown as (app: unknown) => void)(nuxtApp)
+  def.setup(nuxtApp)
   const mounted = async () => {
     for (const fn of hooks['app:mounted'] ?? []) await fn()
   }
@@ -155,6 +166,30 @@ describe('nuxt runtime plugin, after-hydration', () => {
     expect(document.documentElement.hasAttribute('lang')).toBe(false)
   })
 
+  it('useLocale() reports $i18n.locale until app:mounted, then the store', async () => {
+    const t = setup()
+    t.mount()
+    await flush()
+    expect(t.api.locale.value).toBe('es')
+    await t.mounted()
+    expect(t.api.locale.value).toBe('en')
+    expect(t.api.options.value.map((o) => o.code)).toEqual(['es', 'en'])
+  })
+
+  it('after a failed initial setLocale, choosing the store locale in a switcher is still saved', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const t = setup({ rejectFirst: true })
+    t.mount()
+    await t.mounted()
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(t.locale.value).toBe('es')
+    expect(t.api.locale.value).toBe('es')
+    t.locale.value = 'en'
+    expect(cookieValue('locale-flow')).toBe('en')
+    await flush()
+    expect(t.api.locale.value).toBe('en')
+  })
+
   it('defaults to after-hydration when runtimeConfig has no localeFlow entry', async () => {
     state.config.public = {}
     const t = setup()
@@ -184,6 +219,42 @@ describe('nuxt runtime plugin, prefix', () => {
     t.locale.value = 'es'
     expect(cookieValue('locale-flow')).toBe('es')
     expect(t.setLocale).not.toHaveBeenCalled()
+  })
+
+  it('useLocale() mirrors the URL locale; its setLocale only persists', async () => {
+    const t = setup()
+    t.mount()
+    await t.mounted()
+    expect(t.api.locale.value).toBe('es')
+    t.api.setLocale('en')
+    expect(cookieValue('locale-flow')).toBe('en')
+    expect(t.setLocale).not.toHaveBeenCalled()
+    expect(t.api.locale.value).toBe('es')
+    t.locale.value = 'en'
+    expect(t.api.locale.value).toBe('en')
+  })
+})
+
+describe('nuxt runtime plugin, declaration', () => {
+  it('is named and runs after the @nuxtjs/i18n plugin', () => {
+    expect(def.name).toBe('locale-flow')
+    expect(def.dependsOn).toEqual(['i18n:plugin'])
+  })
+})
+
+describe('nuxt runtime plugin on the server', () => {
+  it('provides useLocale() from $i18n without touching storage or hooks', () => {
+    state.config.public = { localeFlow: { mode: 'after-hydration', storage: 'localStorage', key: 'lang' } }
+    const getItem = vi.spyOn(realStorage, 'getItem')
+    const t = setup({ server: true, locale: 'es' })
+    expect(() => t.mount()).not.toThrow()
+    expect(t.api.locale.value).toBe('es')
+    expect(t.api.preference.value).toBe('system')
+    expect(() => t.api.setLocale('en')).not.toThrow()
+    expect(t.api.locale.value).toBe('es')
+    expect(t.setLocale).not.toHaveBeenCalled()
+    expect(getItem).not.toHaveBeenCalled()
+    expect(t.hooks['app:mounted']).toBeUndefined()
   })
 })
 

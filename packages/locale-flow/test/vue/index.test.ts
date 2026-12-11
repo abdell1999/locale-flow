@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, defineComponent, h, nextTick } from 'vue'
+import { computed, createApp, defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { createLocalePlugin, useLocale } from '../../src/vue/index'
+import { createLocalePlugin, provideLocale, useLocale } from '../../src/vue/index'
 import { createLocaleStore } from '../../src/core/store'
 import { memoryStorage } from '../../src/core/storage'
 
@@ -149,5 +149,25 @@ describe('createLocalePlugin / useLocale', () => {
     t.wrapper.unmount()
     t.set('es')
     expect(t.plugin.store.getState().locale).toBe('en')
+  })
+})
+
+describe('provideLocale', () => {
+  it('makes useLocale() return the given value', () => {
+    const locale = computed(() => 'es')
+    const value = { locale, preference: computed(() => 'system'), setLocale: vi.fn(), options: computed(() => []) }
+    let api!: ReturnType<typeof useLocale>
+    const app = createApp(
+      defineComponent({
+        setup() {
+          api = useLocale()
+          return () => h('div')
+        },
+      }),
+    )
+    provideLocale(app, value)
+    app.mount(document.createElement('div'))
+    expect(api).toBe(value)
+    app.unmount()
   })
 })

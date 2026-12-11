@@ -15,6 +15,11 @@ export interface LocaleRedirectScriptOptions {
   aliases?: Record<string, string>
   /** Saved value meaning "follow the system". Default `'system'`. */
   systemValue?: string
+  /**
+   * For `prefix_except_default`: the unprefixed default locale. When it is the pick, the script
+   * does not redirect (the page at `base` already is that locale).
+   */
+  defaultLocale?: string
 }
 
 /** JSON safe to embed in an inline `<script>`, also for pre-ES2019 parsers. */
@@ -30,7 +35,8 @@ function escapeSeparators(code: string): string {
 /**
  * Source of an inline script for a root page (`/`) of a site with prefixed routes:
  * reads the saved locale (as `cookieStorage` / `localStorageStorage` write it), else the
- * browser languages, and does `location.replace(base + locale + '/')`. ES2017, no imports.
+ * browser languages, and does `location.replace(base + locale + '/')`, except when the pick is
+ * `defaultLocale` (it stays on `base`). ES2017, no imports.
  */
 export function localeRedirectScript(opts: LocaleRedirectScriptOptions): string {
   let base = typeof opts.base === 'string' && opts.base ? opts.base : '/'
@@ -44,6 +50,7 @@ export function localeRedirectScript(opts: LocaleRedirectScriptOptions): string 
       systemValue: opts.systemValue,
     }),
   )
+  const defaultLocale = typeof opts.defaultLocale === 'string' && opts.defaultLocale ? opts.defaultLocale : null
   const useLocalStorage = opts.storage === 'localStorage'
   const read = useLocalStorage
     ? 's=localStorage.getItem(k)'
@@ -55,8 +62,8 @@ export function localeRedirectScript(opts: LocaleRedirectScriptOptions): string 
     `var k=${inlineJson(opts.storageKey)},b=${inlineJson(base)},s=null,p=[];` +
     `try{${read}}catch(x){s=null}` +
     'try{var n=navigator;p=n.languages&&n.languages.length?n.languages:[n.language]}catch(x){p=[]}' +
-    `var l=(${pick})(s,p);` +
-    'location.replace(b+l+"/")' +
+    `var l=(${pick})(s,p),d=${inlineJson(defaultLocale)};` +
+    'if(d===null||String(l).toLowerCase()!==String(d).toLowerCase())location.replace(b+l+"/")' +
     '})()'
   )
 }

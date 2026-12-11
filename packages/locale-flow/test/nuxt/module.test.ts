@@ -34,9 +34,18 @@ describe('nuxt module', () => {
     expect(def.defaults).toEqual({ mode: 'after-hydration', storage: 'cookie', key: 'locale-flow' })
   })
 
-  it('registers the runtime plugin for the client only', () => {
+  it('registers the runtime plugin on both sides, appended after the i18n plugin', () => {
     def.setup({ ...def.defaults }, fakeNuxt())
-    expect(kit.addPlugin).toHaveBeenCalledWith({ src: '/pkg/dist/nuxt/runtime/plugin', mode: 'client' })
+    expect(kit.addPlugin).toHaveBeenCalledWith({ src: '/pkg/dist/nuxt/runtime/plugin' }, { append: true })
+  })
+
+  it('adds the runtime dir to build.transpile, keeping existing entries', () => {
+    const nuxt = { options: { runtimeConfig: {}, vite: {}, build: { transpile: ['other'] } } }
+    def.setup({ ...def.defaults }, nuxt)
+    expect(nuxt.options.build.transpile).toEqual(['other', '/pkg/dist/nuxt/runtime'])
+    const bare = fakeNuxt() as { options: { build?: { transpile: unknown[] } } }
+    def.setup({ ...def.defaults }, bare)
+    expect(bare.options.build?.transpile).toEqual(['/pkg/dist/nuxt/runtime'])
   })
 
   it('auto-imports useLocale from locale-flow/vue', () => {
@@ -60,7 +69,7 @@ describe('nuxt module', () => {
   it('keeps locale-flow out of Vite pre-bundling so useLocale and the plugin share one module', () => {
     const nuxt = fakeNuxt({}, { optimizeDeps: { exclude: ['other'] } })
     def.setup({ ...def.defaults }, nuxt)
-    expect(nuxt.options.vite).toEqual({ optimizeDeps: { exclude: ['other', 'locale-flow'] } })
+    expect(nuxt.options.vite).toEqual({ optimizeDeps: { exclude: ['other', 'locale-flow', 'locale-flow/vue'] } })
   })
 })
 
@@ -103,6 +112,14 @@ describe('localeRedirectScript', () => {
   it('uses navigator.language when languages is missing', () => {
     const script = localeRedirectScript({ available: ['es', 'en'], storageKey: 'k' })
     expect(runScript(script, { language: 'es-MX' })).toHaveBeenCalledWith('/es/')
+  })
+
+  it('stays on base when the pick is defaultLocale (prefix_except_default)', () => {
+    const script = localeRedirectScript({ available: ['es', 'en'], fallback: 'es', storageKey: 'k', defaultLocale: 'es' })
+    expect(runScript(script, { languages: ['es-ES'] })).not.toHaveBeenCalled()
+    expect(runScript(script, { languages: ['fr'] })).not.toHaveBeenCalled()
+    expect(runScript(script, { languages: ['es'], cookie: 'k=en' })).toHaveBeenCalledWith('/en/')
+    expect(runScript(script, { languages: ['en-GB'] })).toHaveBeenCalledWith('/en/')
   })
 
   it('prepends base and adds a missing trailing slash', () => {

@@ -77,7 +77,7 @@ export function createLocalePlugin(options: LocalePluginOptions): Plugin & { sto
       const locale = computed(() => state.value.locale)
       const preference = computed(() => state.value.preference)
       const names = computed(() => localeOptions(available))
-      app.provide(key, {
+      provideLocale(app, {
         locale: readonly(locale),
         preference: readonly(preference),
         setLocale: (value) => store.setLocale(value),
@@ -93,6 +93,14 @@ export function createLocalePlugin(options: LocalePluginOptions): Plugin & { sto
       ;(app as { onUnmount?: (fn: () => void) => void }).onUnmount?.(cleanup)
     },
   }
+}
+
+/**
+ * Provide what `useLocale()` returns, driven by your own refs. For integrations (like the Nuxt
+ * module) that cannot use `createLocalePlugin`; most apps never need it.
+ */
+export function provideLocale(app: App, value: UseLocale): void {
+  app.provide(key, value)
 }
 
 export function useLocale(): UseLocale {

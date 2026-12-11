@@ -6,6 +6,7 @@ export default defineConfig({
     'src/check/index.ts',
     'src/chrome/index.ts',
     'src/vue/index.ts',
+    'src/react/index.ts',
     'src/nuxt/module.ts',
     'src/nuxt/runtime/plugin.ts',
     'src/cli.ts',
@@ -14,5 +15,5 @@ export default defineConfig({
   dts: true,
   clean: true,
   // `locale-flow/vue` stays a bare import in the runtime plugin so the app's useLocale and the plugin share one module.
-  external: ['#app', '#imports', '@nuxt/kit', 'nuxt', 'vue', 'locale-flow/vue'],
+  external: ['#app', '#imports', '@nuxt/kit', 'nuxt', 'vue', 'react', 'locale-flow/vue'],
 })

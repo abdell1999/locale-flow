@@ -30,6 +30,10 @@
       "types": "./dist/vue/index.d.ts",
       "import": "./dist/vue/index.js"
     },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js"
+    },
     "./nuxt": {
       "types": "./dist/nuxt/module.d.ts",
       "import": "./dist/nuxt/module.js"
@@ -76,10 +80,15 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@nuxt/kit": "^4.7.1",
     "@nuxt/schema": "^4.7.1",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vue/test-utils": "^2.6.0",
     "happy-dom": "^21.0.4",
     "publint": "^0.3.25",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsup": "^9.0.0",
     "typescript": "~5.8.3",
     "vitest": "^4.1.12",

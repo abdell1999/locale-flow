@@ -276,3 +276,11 @@ describe('createLocaleStore documentLang', () => {
     expect(document.documentElement.hasAttribute('lang')).toBe(false)
   })
 })
+
+describe('store.available', () => {
+  it('exposes the available list', () => {
+    const store = createLocaleStore({ ...base, storage: memoryStorage() })
+    expect(store.available).toEqual(['en', 'es'])
+    expect(createLocaleStore({ available: undefined as never, documentLang: false, storage: memoryStorage() }).available).toEqual([])
+  })
+})

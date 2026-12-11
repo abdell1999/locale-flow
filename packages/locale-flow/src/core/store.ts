@@ -28,6 +28,8 @@ export interface LocaleStoreOptions {
 }
 
 export interface LocaleStore {
+  /** The `available` list the store was created with. */
+  readonly available: readonly string[]
   /** Frozen snapshot; the same object until the state changes. */
   getState(): LocaleState
   /** An entry of `available` (compared normalized) or `systemValue`; otherwise throws `RangeError`. */
@@ -137,6 +139,7 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
     .then(() => state)
 
   return {
+    available,
     getState: () => state,
     setLocale(value) {
       let stored: string | undefined

@@ -11,6 +11,8 @@ export interface LocaleService {
   locale: Signal<string>
   /** `systemValue` or the saved entry of `available`. */
   preference: Signal<string>
+  /** The value meaning "follow the system", for pickers. */
+  systemValue: string
   /** Current locale; emits the current value on subscribe, completes when the injector is destroyed. */
   locale$: Observable<string>
   /** An entry of `available` or `systemValue`; otherwise throws `RangeError`. */
@@ -38,7 +40,9 @@ export function provideLocaleFlow(options: LocaleStoreOptions): EnvironmentProvi
         const preference = signal(initial.preference)
         const subject = new BehaviorSubject<string>(initial.locale)
 
-        const unsubscribe = store.subscribe((state) => {
+        const unsubscribe = store.subscribe(() => {
+          // Read fresh rather than trusting the argument.
+          const state = store.getState()
           locale.set(state.locale)
           preference.set(state.preference)
           if (subject.value !== state.locale) subject.next(state.locale)
@@ -53,6 +57,7 @@ export function provideLocaleFlow(options: LocaleStoreOptions): EnvironmentProvi
         return {
           locale: locale.asReadonly(),
           preference: preference.asReadonly(),
+          systemValue: store.systemValue,
           locale$: subject.asObservable(),
           setLocale: store.setLocale,
           options: localeOptions(store.available),

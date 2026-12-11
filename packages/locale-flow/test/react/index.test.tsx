@@ -109,3 +109,16 @@ describe('react adapter', () => {
     )
   })
 })
+
+describe('fix wave: react', () => {
+  it('useLocale exposes systemValue', () => {
+    const store = make({ systemValue: 'auto' })
+    let seen: string | undefined
+    function Probe() {
+      seen = useLocale(store).systemValue
+      return null
+    }
+    render(<Probe />)
+    expect(seen).toBe('auto')
+  })
+})

@@ -115,3 +115,31 @@ describe('angular adapter', () => {
     expect(() => injectLocale()).toThrow()
   })
 })
+
+describe('fix wave: angular', () => {
+  it('a re-entrant setLocale from onChange ends the signals and locale$ on the latest value', () => {
+    let redirect = true
+    let svc: ReturnType<typeof injectLocale> | undefined
+    const { service } = setup({
+      available: ['en', 'es', 'fr'],
+      onChange: (s) => {
+        if (s.locale === 'es' && redirect) {
+          redirect = false
+          svc!.setLocale('fr')
+        }
+      },
+    })
+    svc = service
+    const emitted: string[] = []
+    service.locale$.subscribe((l) => emitted.push(l))
+    service.setLocale('es')
+    expect(service.locale()).toBe('fr')
+    expect(service.preference()).toBe('fr')
+    expect(emitted.at(-1)).toBe('fr')
+  })
+
+  it('exposes systemValue', () => {
+    expect(setup().service.systemValue).toBe('system')
+    expect(setup({ systemValue: 'auto' }).service.systemValue).toBe('auto')
+  })
+})

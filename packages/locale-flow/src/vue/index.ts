@@ -11,16 +11,24 @@ export interface LocaleI18n {
   global: { locale: string | { value: string } }
 }
 
-export interface LocalePluginOptions extends LocaleStoreOptions {
+interface LocalePluginExtras {
   /** vue-i18n instance, legacy or composition. Its locale follows the store and vice versa. */
   i18n?: LocaleI18n
-  /** Reuse an existing store instead of creating one (it is not destroyed on unmount). */
-  store?: LocaleStore
 }
+
+/**
+ * Either store options (the plugin creates the store), or `store` to reuse an existing one. With
+ * `store`, its `available` list is used and the other store options are ignored; the store is
+ * not destroyed on unmount.
+ */
+export type LocalePluginOptions = LocalePluginExtras &
+  ((LocaleStoreOptions & { store?: undefined }) | ({ store: LocaleStore } & Partial<LocaleStoreOptions>))
 
 export interface UseLocale {
   locale: Readonly<Ref<string>>
   preference: Readonly<Ref<string>>
+  /** The value meaning "follow the system", for pickers (`'system'` unless the store sets another). */
+  systemValue: string
   setLocale(value: string): void
   options: ComputedRef<{ code: string; name: string }[]>
 }
@@ -44,8 +52,8 @@ function writeLocale(i18n: LocaleI18n, value: string): void {
 export function createLocalePlugin(options: LocalePluginOptions): Plugin & { store: LocaleStore } {
   const { i18n, store: given, ...storeOptions } = options
   const ownsStore = !given
-  const store = given ?? createLocaleStore(storeOptions)
-  const available = Array.isArray(options.available) ? options.available : []
+  const store = given ?? createLocaleStore(storeOptions as LocaleStoreOptions)
+  const available = store.available
 
   return {
     store,
@@ -68,7 +76,12 @@ export function createLocalePlugin(options: LocalePluginOptions): Plugin & { sto
             const n = normalizeTag(external)
             if (!n) return
             const code = available.find((a) => normalizeTag(a) === n)
-            if (code !== undefined && code !== store.getState().locale) store.setLocale(code)
+            if (code === undefined || code === store.getState().locale) return
+            try {
+              store.setLocale(code)
+            } catch (err) {
+              console.error('[locale-flow] could not follow the i18n locale:', err)
+            }
           },
           { flush: 'sync' },
         )
@@ -80,6 +93,7 @@ export function createLocalePlugin(options: LocalePluginOptions): Plugin & { sto
       provideLocale(app, {
         locale: readonly(locale),
         preference: readonly(preference),
+        systemValue: store.systemValue,
         setLocale: (value) => store.setLocale(value),
         options: names,
       })

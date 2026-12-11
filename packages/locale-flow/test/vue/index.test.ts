@@ -155,7 +155,9 @@ describe('createLocalePlugin / useLocale', () => {
 describe('provideLocale', () => {
   it('makes useLocale() return the given value', () => {
     const locale = computed(() => 'es')
-    const value = { locale, preference: computed(() => 'system'), setLocale: vi.fn(), options: computed(() => []) }
+    const value = {
+      locale, preference: computed(() => 'system'), systemValue: 'system', setLocale: vi.fn(), options: computed(() => []),
+    }
     let api!: ReturnType<typeof useLocale>
     const app = createApp(
       defineComponent({
@@ -169,5 +171,51 @@ describe('provideLocale', () => {
     app.mount(document.createElement('div'))
     expect(api).toBe(value)
     app.unmount()
+  })
+})
+
+describe('fix wave: vue', () => {
+  function mountWith(plugin: ReturnType<typeof createLocalePlugin>) {
+    let api!: ReturnType<typeof useLocale>
+    const Comp = defineComponent({
+      setup() {
+        api = useLocale()
+        return () => h('div', api.locale.value)
+      },
+    })
+    const wrapper = mount(Comp, { global: { plugins: [plugin] } })
+    return { api, wrapper }
+  }
+
+  it('a passed store needs no available: options and external i18n changes use store.available', async () => {
+    const store = createLocaleStore({ available, storage: memoryStorage<string>(), preferences: () => ['en'], documentLang: false })
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {}, es: {} } })
+    const plugin = createLocalePlugin({ store, i18n: i18n as any })
+    const { api, wrapper } = mountWith(plugin)
+    expect(api.options.value.map((o) => o.code)).toEqual(['en', 'es', 'pt-BR'])
+    ;(i18n.global.locale as any).value = 'es'
+    await nextTick()
+    expect(store.getState().locale).toBe('es')
+    wrapper.unmount()
+  })
+
+  it('a different available next to a store is ignored, so an external change never throws', async () => {
+    const store = createLocaleStore({ available: ['en', 'es'], storage: memoryStorage<string>(), preferences: () => ['en'], documentLang: false })
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {}, fr: {} } })
+    const plugin = createLocalePlugin({ store, available: ['en', 'fr'], i18n: i18n as any })
+    const { api, wrapper } = mountWith(plugin)
+    expect(api.options.value.map((o) => o.code)).toEqual(['en', 'es'])
+    expect(() => {
+      ;(i18n.global.locale as any).value = 'fr'
+    }).not.toThrow()
+    expect(store.getState().locale).toBe('en')
+    wrapper.unmount()
+  })
+
+  it('useLocale exposes systemValue', () => {
+    const store = createLocaleStore({ available, systemValue: 'auto', storage: memoryStorage<string>(), documentLang: false })
+    const { api, wrapper } = mountWith(createLocalePlugin({ store }))
+    expect(api.systemValue).toBe('auto')
+    wrapper.unmount()
   })
 })

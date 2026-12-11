@@ -8,6 +8,8 @@ import { localeOptions } from '../core/options'
 export interface UseLocale {
   locale: string
   preference: string
+  /** The value meaning "follow the system", for pickers. */
+  systemValue: string
   setLocale(value: string): void
   options: { code: string; name: string }[]
 }
@@ -22,6 +24,8 @@ export function LocaleProvider(props: { store: LocaleStore; children?: ReactNode
 /**
  * Current locale and preference, re-rendering when they change. Uses `store` when given,
  * otherwise the nearest `<LocaleProvider>`. To drive i18next, pass `onChange` to the store.
+ * For client-rendered apps: on a server render the store has no browser preferences, so its
+ * state can differ from the client's and cause a hydration mismatch.
  */
 export function useLocale(store?: LocaleStore): UseLocale {
   const fromContext = useContext(Context)
@@ -31,7 +35,13 @@ export function useLocale(store?: LocaleStore): UseLocale {
   const state = useSyncExternalStore(target.subscribe, target.getState, target.getState)
   const options = useMemo(() => localeOptions(target.available), [target])
   return useMemo(
-    () => ({ locale: state.locale, preference: state.preference, setLocale: target.setLocale, options }),
+    () => ({
+      locale: state.locale,
+      preference: state.preference,
+      systemValue: target.systemValue,
+      setLocale: target.setLocale,
+      options,
+    }),
     [state, target, options],
   )
 }

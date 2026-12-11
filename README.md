@@ -4,7 +4,15 @@ Choose, remember and apply the user's language, in one small framework-free pack
 
 The npm package is [`locale-flow`](packages/locale-flow); its README has the detection rules, the API and one example per adapter: [packages/locale-flow/README.md](packages/locale-flow/README.md).
 
-A working Angular app with ngx-translate is in [`examples/angular-app`](examples/angular-app).
+A working Angular app with ngx-translate is in [`examples/angular-app`](examples/angular-app). The example uses the workspace copy of the package, which resolves to its `dist` folder, so build the package first:
+
+```sh
+pnpm install
+pnpm build
+pnpm -C examples/angular-app start
+```
+
+Then open http://localhost:4200.
 
 ## Development
 

@@ -12,14 +12,15 @@ Zero runtime dependencies. ESM only, with types. Node 20 or later for the checke
 npm install locale-flow
 ```
 
-Frameworks are optional peer dependencies: `vue ^3.4`, `nuxt ^3 || ^4`, `react >=18`, `@angular/core >=17` with `rxjs >=7`. Install only the one you use.
+Frameworks are optional peer dependencies: `vue ^3.4`, `nuxt ^3 || ^4` (with `@nuxt/kit`, which Nuxt installs), `react >=18`, `@angular/core >=17` with `rxjs >=7`. Install only the one you use.
 
 | Import | What it is |
 | --- | --- |
 | `locale-flow` | Core: `pickLocale`, `createLocaleStore`, storages, `localeOptions` |
 | `locale-flow/check` | Translation file checker and the `expectLocales` test helper |
 | `locale-flow/vue` | `createLocalePlugin`, `useLocale` |
-| `locale-flow/nuxt` | Nuxt module, `localeRedirectScript`, `alternateLinks` |
+| `locale-flow/nuxt` | Nuxt module, for `nuxt.config` |
+| `locale-flow/nuxt/links` | `localeRedirectScript`, `alternateLinks`, for pages and components |
 | `locale-flow/react` | `LocaleProvider`, `useLocale` |
 | `locale-flow/angular` | `provideLocaleFlow`, `injectLocale` |
 | `locale-flow/chrome` | `createExtensionLocale`, `registerLocaleRelay`, `formatMessage` |
@@ -64,16 +65,18 @@ const store = createLocaleStore({
   onChange: (state) => console.log(state.locale),
 })
 
-store.getState()      // { locale: 'es', preference: 'system' }
+store.getState()      // first visit, Spanish browser: { locale: 'es', preference: 'system' }
+                      // returning user who chose Arabic: { locale: 'ar', preference: 'ar' }
 store.setLocale('ar') // saves the choice and updates the state
-store.setLocale('system') // go back to following the browser
+store.setLocale(store.systemValue) // go back to following the browser
 await store.ready     // the saved value has been read; never rejects
 ```
 
 - `getState()` returns `{ locale, preference }`. `locale` is the entry of `available` in use. `preference` is the saved entry, or the system value.
-- `subscribe(listener)` returns an unsubscribe function. `onChange` receives the same states.
+- A storage that answers synchronously (`localStorageStorage`, `cookieStorage`, `memoryStorage`, or your own `get()` that returns a plain value) is read while the store is created, so the first `getState()` already has the saved choice and nothing flips after the first paint. An async storage (`extensionStorage`, `fieldStorage`, a `get()` that returns a promise) is applied when `ready` resolves; until then the state comes from the browser languages.
+- `subscribe(listener)` returns an unsubscribe function. `onChange` receives the same states. If a listener calls `setLocale`, the newer state reaches every listener and the older one is not delivered again, so everyone ends on the latest state.
 - `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError`. If it runs before `ready` resolves, the user's choice wins over the late storage read.
-- `available` is the list you passed. `localeOptions(available)` gives `{ code, name }[]` for a language picker, each language named in its own language (`names` overrides a name).
+- `available` is a frozen copy of the list you passed; changing your array later has no effect. `systemValue` is the value meaning "follow the browser" (`'system'` unless you set another), handy for the "Automatic" entry of a picker. `localeOptions(available)` gives `{ code, name }[]` for a language picker, each language named in its own language (`names` overrides a name).
 - `documentLang` (on by default) sets `<html lang>` and `dir` (`rtl` for `ar`, `he`, `fa`, `ur`). Pass `false` to leave the document alone.
 - `destroy()` stops watching the storage.
 
@@ -124,7 +127,9 @@ Three layouts are supported. The format is detected from the folder, or set with
 The rules:
 
 - Errors: `missing-key`, `extra-key` (unless `allowExtraKeys`), `empty`, `placeholder-mismatch` (`{name}`, or `$1` and `$NAME$` in Chrome files), `unreadable-file` (invalid JSON), `missing-base`, `missing-default-locale` (Chrome).
-- Options that add errors: `plurals` (the number of `|` forms must match the base, except single-form languages such as `zh`, `ja`, `ko`) gives `plural-count`; `vueSyntax` reports an unescaped `{`, `}`, `@` or `|` for vue-i18n.
+- Placeholders are compared as sets: named `{name}` and list `{0}` in JSON files; `$1` to `$9` and `$NAME$` in Chrome files (`$1$UNIT$` is `$1` followed by `$UNIT$`).
+- Options that add errors: `plurals` (the number of `|` forms must match the base, except single-form languages) gives `plural-count`; `vueSyntax` reports an unescaped `{`, `}`, `@` or `|` for vue-i18n. Linked messages (`@:key`, `@.lower:key`, `@:(key)`) are valid and not reported. `|` is only reported when `plurals` is off.
+- Single-form languages default to `zh`, `ja`, `ko`, `vi`, `th`, `id` and `ms`. Pass `plurals: { singleForm: ['zh', 'ja'] }` to use your own list.
 - Warnings: `untranslated` (same text as the base, `ignore` skips listed texts), `unknown-chrome-locale`.
 
 ### In a test
@@ -168,17 +173,19 @@ createApp(App)
   .mount('#app')
 ```
 
-`i18n` can be a legacy or a composition instance. Its `locale` follows the store, and changing `i18n.global.locale` yourself updates the store. Without `i18n` the plugin only provides the state.
+`i18n` can be a legacy or a composition instance. Its `locale` follows the store, and changing `i18n.global.locale` yourself updates the store (values that are not in `available` are ignored). Without `i18n` the plugin only provides the state.
+
+To share a store you already created, pass `createLocalePlugin({ store, i18n })`. Its `available` list is used, the other store options are not needed, and the plugin does not destroy it on unmount.
 
 ```vue
 <script setup lang="ts">
 import { useLocale } from 'locale-flow/vue'
-const { locale, preference, setLocale, options } = useLocale()
+const { locale, preference, systemValue, setLocale, options } = useLocale()
 </script>
 
 <template>
   <select :value="preference" @change="setLocale(($event.target as HTMLSelectElement).value)">
-    <option value="system">Automatic</option>
+    <option :value="systemValue">Automatic</option>
     <option v-for="o in options" :key="o.code" :value="o.code">{{ o.name }}</option>
   </select>
 </template>
@@ -200,14 +207,16 @@ export default defineNuxtConfig({
 
 It adds an auto-imported `useLocale()` with the same shape as the Vue one. Other options: `fallback`, `systemValue`, `aliases`, `cookie`.
 
+Until the app has mounted, `useLocale().preference` is the system value on both the server and the client, so a settings control rendered from it hydrates without a mismatch. After mounting it shows the saved choice.
+
 **`after-hydration`** (default) is for `no_prefix` sites that are prerendered or rendered in one language. The HTML is built in that language. Once the app has mounted, the module reads the saved choice or the browser languages and calls `$i18n.setLocale`, so hydration still matches the HTML.
 
 **`prefix`** is for `prefix` and `prefix_except_default`. The URL decides the language. In this mode `useLocale().setLocale()` only saves the choice. A language switcher should navigate with `switchLocalePath` from `@nuxtjs/i18n`; the module then saves the locale of the route you land on.
 
-For a prefixed site, the root page can send returning visitors to their language. Put `localeRedirectScript` in the head of `/`:
+For a prefixed site, the root page can send returning visitors to their language. Put `localeRedirectScript` in the head of `/`. In pages and components, import the helpers from `locale-flow/nuxt/links`: `locale-flow/nuxt` is the module itself and loads `@nuxt/kit`, which only runs in Node.
 
 ```ts
-import { localeRedirectScript } from 'locale-flow/nuxt'
+import { localeRedirectScript } from 'locale-flow/nuxt/links'
 
 useHead({
   script: [{
@@ -226,7 +235,7 @@ It reads the saved locale or the browser languages and calls `location.replace(b
 `alternateLinks` builds the `hreflang` links, with `x-default`:
 
 ```ts
-import { alternateLinks } from 'locale-flow/nuxt'
+import { alternateLinks } from 'locale-flow/nuxt/links'
 
 useHead({
   link: alternateLinks({
@@ -259,10 +268,10 @@ root.render(
 )
 
 function Picker() {
-  const { preference, setLocale, options } = useLocale()
+  const { preference, systemValue, setLocale, options } = useLocale()
   return (
     <select value={preference} onChange={(e) => setLocale(e.target.value)}>
-      <option value="system">Automatic</option>
+      <option value={systemValue}>Automatic</option>
       {options.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}
     </select>
   )
@@ -271,7 +280,11 @@ function Picker() {
 
 `useLocale()` re-renders when the state changes. You can also pass the store directly: `useLocale(store)`.
 
+The React adapter is for client-rendered apps. During a server render the store has no browser languages, so its state can differ from the client's and React reports a hydration mismatch.
+
 ## Angular
+
+The snippet uses `provideAppInitializer`, which needs Angular 19 or later. On Angular 17 and 18, use `{ provide: APP_INITIALIZER, multi: true, useFactory: ... }` instead: call `inject(TranslateService)` and `injectLocale()` in the factory, and return the async function that does the rest.
 
 ```ts
 // app.config.ts
@@ -296,7 +309,7 @@ export const appConfig = {
 }
 ```
 
-`injectLocale()` returns `locale` and `preference` (signals), `locale$` (an observable that emits the current value on subscribe), `setLocale`, `options` and `store`. The store is destroyed with the injector. The initializer above waits for the saved choice and its translations, so the first render is already in the right language. A full app is in [`examples/angular-app`](../../examples/angular-app).
+`injectLocale()` returns `locale` and `preference` (signals), `locale$` (an observable that emits the current value on subscribe), `systemValue`, `setLocale`, `options` and `store`. The store is destroyed with the injector. The initializer above waits for the saved choice and its translations, so the first render is already in the right language. A full app is in [`examples/angular-app`](https://github.com/abdell1999/locale-flow/tree/main/examples/angular-app).
 
 ## Browser extensions
 
@@ -320,7 +333,7 @@ i18n.store.setLocale('es')
 
 - While the preference is the system value, `t()` is `chrome.i18n.getMessage`. After the user chooses a language, `t()` loads that locale's `_locales/<locale>/messages.json`. It looks in the chosen locale, then in `defaultLocale`, then in `chrome.i18n`, and finally returns the key. It never throws.
 - Locale names such as `pt-BR` map to the `pt_BR` folder.
-- Placeholders, `$1` to `$9` and `$$` follow chrome.i18n. `formatMessage(entry, substitutions)` exposes that formatting.
+- Placeholders, `$1` to `$9` and `$$` follow chrome.i18n. A `$NAME$` placeholder needs at least one non-digit, so `$1$UNIT$` is `$1` followed by `$UNIT$`. `formatMessage(entry, substitutions)` exposes that formatting.
 - Content scripts get the messages from the background. Create the store with `context: 'content'` and register the relay once in the background script:
 
 ```ts
@@ -329,10 +342,13 @@ import { registerLocaleRelay } from 'locale-flow/chrome'
 registerLocaleRelay()
 
 // content.ts
+import { extensionStorage } from 'locale-flow'
+import { createExtensionLocale } from 'locale-flow/chrome'
+
 const i18n = createExtensionLocale({ available: ['en', 'es'], context: 'content', storage: extensionStorage('locale', 'sync') })
 ```
 
-With `context: 'content'` the store never touches the page's document.
+With `context: 'content'` the store never touches the page's document. The relay answers with `{ type: 'locale-flow:messages:reply', messages }`, and the content script ignores any other reply, so other `onMessage` listeners in your background cannot feed it a wrong object. If no reply arrives within `relayTimeout` ms (4000 by default), the content script uses `chrome.i18n` and `ready` still resolves.
 
 ## Development
 

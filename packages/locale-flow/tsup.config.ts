@@ -9,6 +9,7 @@ export default defineConfig({
     'src/react/index.ts',
     'src/angular/index.ts',
     'src/nuxt/module.ts',
+    'src/nuxt/links.ts',
     'src/nuxt/runtime/plugin.ts',
     'src/cli.ts',
   ],

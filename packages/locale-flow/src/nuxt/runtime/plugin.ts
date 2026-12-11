@@ -49,6 +49,7 @@ export default defineNuxtPlugin({
       provideLocale(nuxtApp.vueApp, {
         locale: readonly(computed(() => currentI18n() ?? available[0] ?? '')),
         preference: readonly(ref(systemValue)),
+        systemValue,
         setLocale: () => {},
         options: names,
       })
@@ -73,9 +74,15 @@ export default defineNuxtPlugin({
     })
     /** True once (after-hydration only) the store's locale has been applied to $i18n. */
     const following = ref(false)
+    /** True after app:mounted. Until then `preference` matches the server (systemValue), so hydration matches. */
+    const hydrated = ref(false)
+    nuxtApp.hook('app:mounted', () => {
+      hydrated.value = true
+    })
     provideLocale(nuxtApp.vueApp, {
       locale: readonly(computed(() => (following.value ? state.value.locale : (currentI18n() ?? state.value.locale)))),
-      preference: readonly(computed(() => state.value.preference)),
+      preference: readonly(computed(() => (hydrated.value ? state.value.preference : systemValue))),
+      systemValue,
       setLocale: (value) => store.setLocale(value),
       options: names,
     })

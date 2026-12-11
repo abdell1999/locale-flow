@@ -1,6 +1,9 @@
 import { addImports, addPlugin, createResolver, defineNuxtModule } from '@nuxt/kit'
+// Types only; @nuxt/schema comes with nuxt and is declared as an optional peer for strict installs.
 import type { NuxtModule } from '@nuxt/schema'
 
+// Also importable from `locale-flow/nuxt/links`, which is what app code (pages, components) should use:
+// this entry imports @nuxt/kit, which is Node-only.
 export { alternateLinks, localeRedirectScript } from './links'
 export type { AlternateLink, AlternateLinksOptions, LocaleRedirectScriptOptions } from './links'
 

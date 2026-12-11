@@ -266,3 +266,36 @@ describe('nuxt runtime plugin without @nuxtjs/i18n', () => {
     expect(t.hooks['app:mounted']).toBeUndefined()
   })
 })
+
+describe('fix wave: nuxt preference and hydration', () => {
+  it('after-hydration: preference reports systemValue until app:mounted, then the saved value', async () => {
+    document.cookie = 'locale-flow=es; path=/'
+    const t = setup()
+    t.mount()
+    await flush()
+    expect(t.api.preference.value).toBe('system')
+    await t.mounted()
+    expect(t.api.preference.value).toBe('es')
+  })
+
+  it('prefix: preference reports systemValue until app:mounted, then the saved value', async () => {
+    state.config.public = { localeFlow: { mode: 'prefix', storage: 'cookie', key: 'locale-flow', systemValue: 'auto' } }
+    document.cookie = 'locale-flow=en; path=/'
+    const t = setup()
+    t.mount()
+    await flush()
+    expect(t.api.preference.value).toBe('auto')
+    await t.mounted()
+    expect(t.api.preference.value).toBe('en')
+  })
+
+  it('useLocale() exposes systemValue on client and server', () => {
+    state.config.public = { localeFlow: { mode: 'after-hydration', storage: 'cookie', key: 'locale-flow', systemValue: 'auto' } }
+    const client = setup()
+    client.mount()
+    expect(client.api.systemValue).toBe('auto')
+    const server = setup({ server: true })
+    server.mount()
+    expect(server.api.systemValue).toBe('auto')
+  })
+})

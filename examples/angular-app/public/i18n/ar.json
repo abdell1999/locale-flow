@@ -7,6 +7,7 @@
     "legend": "لغة Folio",
     "followingBrowser": "يتبع لغة متصفحك:",
     "savedChoice": "محفوظة على هذا الجهاز:",
+    "browserUnsupported": "لغات متصفحك غير متوفرة، لذا نستخدم:",
     "system": "النظام",
     "systemNote": "استخدام لغة المتصفح",
     "rtl": "من اليمين إلى اليسار",

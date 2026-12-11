@@ -39,7 +39,8 @@
         <p class="status" role="status" [class.is-saved]="l.preference() !== system">
           <span class="status-dot" aria-hidden="true"></span>
           <span>
-            {{ (l.preference() === system ? 'language.followingBrowser' : 'language.savedChoice') | translate }}
+            {{ (l.preference() !== system ? 'language.savedChoice'
+                : browserMatches ? 'language.followingBrowser' : 'language.browserUnsupported') | translate }}
             <strong [lang]="l.locale()">{{ currentName() }}</strong>
           </span>
         </p>

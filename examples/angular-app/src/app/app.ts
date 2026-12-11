@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Title } from '@angular/platform-browser'
 import { TranslatePipe, TranslateService } from '@ngx-translate/core'
-import { isRtl } from 'locale-flow'
+import { browserPreferences, isRtl, parseTag } from 'locale-flow'
 import { injectLocale } from 'locale-flow/angular'
 
 type TextSize = 'small' | 'medium' | 'large'
@@ -14,8 +14,17 @@ type TextSize = 'small' | 'medium' | 'large'
 })
 export class App {
   protected readonly l = injectLocale()
-  /** The store's default `systemValue`: follow the browser's language. */
-  protected readonly system = 'system'
+  /** The value meaning "follow the browser's language" (the store's `systemValue`). */
+  protected readonly system = this.l.systemValue
+
+  /**
+   * True when one of the browser's languages is one this app ships. When none is, "System"
+   * means the fallback (English), not the browser's language.
+   */
+  protected readonly browserMatches = (() => {
+    const shipped = new Set(this.l.options.map((o) => parseTag(o.code)?.language))
+    return browserPreferences().some((p) => shipped.has(parseTag(p)?.language))
+  })()
   protected readonly isRtl = isRtl
 
   /** Native name of the language in use, e.g. "Español". */

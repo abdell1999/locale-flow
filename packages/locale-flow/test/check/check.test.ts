@@ -142,3 +142,33 @@ describe('messages', () => {
     expect(checkCatalogs(chrome, 'chrome', { base: 'en' })[0].message).toBe('placeholders differ: expected $1, got {}')
   })
 })
+
+describe('fix wave: check rules', () => {
+  it('a dropped list placeholder {0} is a mismatch', () => {
+    const cats = { en: { '': { a: '{0} of {1}', b: '{ 0 } items' } }, es: { '': { a: '{0} de', b: '{0} elementos' } } }
+    const ps = checkCatalogs(cats, 'json', { base: 'en' })
+    expect(pick(ps, 'placeholder-mismatch')).toEqual([['es', 'a', 'es.json']])
+    expect(ps.find((p) => p.key === 'a')?.message).toBe('placeholders differ: expected {0}, {1}, got {0}')
+  })
+
+  it('vueSyntax accepts linked messages @:key, @.modifier:key and @:(key)', () => {
+    const text = { a: 'See @:common.ok', b: '@.lower:greeting!', c: 'x @:(nested.key) y', d: '@.capitalize:(a-b)' }
+    const cats = { en: { '': text }, es: { '': text } }
+    expect(pick(checkCatalogs(cats, 'json', { base: 'en', vueSyntax: true }), 'vue-syntax')).toEqual([])
+  })
+
+  it('vueSyntax still flags a bare or malformed @', () => {
+    const cats = { en: { '': { a: 'x', b: 'x', c: 'x' } }, es: { '': { a: 'a@b.com', b: '@:', c: '@.lower x' } } }
+    expect(pick(checkCatalogs(cats, 'json', { base: 'en', vueSyntax: true }), 'vue-syntax').map((p) => p[1])).toEqual(['a', 'b', 'c'])
+  })
+
+  it('chrome: $1$UNIT$ is $1 plus the named placeholder $unit$', () => {
+    const chrome = {
+      en: { '': { a: { message: '$1$UNIT$', placeholders: { unit: { content: 'kg' } } } } },
+      es: { '': { a: { message: '$1 $UNIT$', placeholders: { unit: { content: 'kg' } } } } },
+      fr: { '': { a: { message: '$1', placeholders: { unit: { content: 'kg' } } } } },
+    }
+    const ps = checkCatalogs(chrome, 'chrome', { base: 'en' })
+    expect(pick(ps, 'placeholder-mismatch')).toEqual([['fr', 'a', 'messages.json']])
+  })
+})

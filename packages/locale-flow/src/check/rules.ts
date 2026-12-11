@@ -3,7 +3,13 @@ import { CHROME_LOCALES } from './chrome-locales'
 import type { Catalog, CheckOptions, LocaleFormat, LocaleProblem, ProblemCode } from './types'
 
 const DEFAULT_SINGLE_FORM = ['zh', 'ja', 'ko', 'vi', 'th', 'id', 'ms']
-const PLACEHOLDER = /\{\s*([A-Za-z_][\w.]*)\s*\}/g
+// Named `{name}` and list `{0}` interpolation.
+const PLACEHOLDER = /\{\s*([A-Za-z0-9_][\w.]*)\s*\}/g
+// Chrome `$NAME$` (tried first, like chrome.i18n; the name needs a non-digit, so `$1$UNIT$`
+// is `$1` + `$UNIT$`) and `$1`…`$9`.
+const CHROME_TOKEN = /\$([A-Za-z0-9_@]*[A-Za-z_@][A-Za-z0-9_@]*)\$|\$([1-9])/g
+// vue-i18n linked message: `@:key`, `@.modifier:key`, `@:(key)`.
+const LINKED = /^@(?:\.\w+)?:(?:[\w.-]+|\([\w.-]+\))/
 
 type Leaf = unknown
 
@@ -31,8 +37,8 @@ function webPlaceholders(text: string): Set<string> {
 function chromePlaceholders(message: string, placeholders: unknown): Set<string> {
   const tokens = new Set<string>()
   const text = message.replace(/\$\$/g, '')
-  for (const m of text.matchAll(/\$([1-9])|\$([A-Za-z0-9_@]+)\$/g)) {
-    tokens.add(m[1] ? `$${m[1]}` : `$${m[2].toLowerCase()}$`)
+  for (const m of text.matchAll(CHROME_TOKEN)) {
+    tokens.add(m[2] ? `$${m[2]}` : `$${m[1].toLowerCase()}$`)
   }
   if (placeholders && typeof placeholders === 'object') {
     for (const name of Object.keys(placeholders)) tokens.add(`placeholders.${name.toLowerCase()}`)
@@ -62,7 +68,9 @@ export function vueSyntaxIssue(text: string, pluralsOn: boolean): string | null 
     } else if (c === '}') {
       return 'unescaped "}" (use {\'}\'})'
     } else if (c === '@') {
-      return 'unescaped "@" (use {\'@\'})'
+      const linked = LINKED.exec(text.slice(i))
+      if (!linked) return 'unescaped "@" (use {\'@\'} or a linked message @:key)'
+      i += linked[0].length - 1
     } else if (c === '|' && !pluralsOn) {
       return 'unescaped "|" (use {\'|\'})'
     }

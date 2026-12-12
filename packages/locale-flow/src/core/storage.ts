@@ -131,8 +131,19 @@ export function extensionStorage<T = string>(
   }
 }
 
-/** One string field of an object storage. Other fields are kept on write. */
-export function fieldStorage(storage: LocaleStorage<Record<string, unknown>>, field: string): LocaleStorage<string> {
+/**
+ * One string field of an object storage. Other fields are kept on write.
+ *
+ * Without `options.defaults`, the first save over a settings object that does not exist yet
+ * creates an object with only that field. With `defaults`, a copy of them is written along with
+ * the field, but only in that case: an existing object is never filled in with defaults, and
+ * `get()` and `watch` are unaffected.
+ */
+export function fieldStorage(
+  storage: LocaleStorage<Record<string, unknown>>,
+  field: string,
+  options?: { defaults?: Record<string, unknown> },
+): LocaleStorage<string> {
   const pick = (obj: unknown): string | null => {
     const v = obj && typeof obj === 'object' ? (obj as Record<string, unknown>)[field] : null
     return typeof v === 'string' ? v : null
@@ -148,7 +159,7 @@ export function fieldStorage(storage: LocaleStorage<Record<string, unknown>>, fi
     async set(value) {
       try {
         const current = await storage.get()
-        const obj = current && typeof current === 'object' ? current : {}
+        const obj = current && typeof current === 'object' ? current : { ...options?.defaults }
         await storage.set({ ...obj, [field]: value })
       } catch {
         // ignore

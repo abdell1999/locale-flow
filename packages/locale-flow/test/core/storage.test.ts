@@ -226,6 +226,27 @@ describe('fieldStorage', () => {
     expect(await base.get()).toEqual({ theme: 'dark', language: 'es' })
     expect(seen).toEqual(['es'])
   })
+  it('seeds defaults when the settings object does not exist yet', async () => {
+    const base = memoryStorage<Record<string, unknown>>()
+    const defaults = { theme: 'dark' }
+    const f = fieldStorage(base, 'language', { defaults })
+    expect(await f.get()).toBeNull()
+    await f.set('es')
+    expect(base.get()).toEqual({ theme: 'dark', language: 'es' })
+    expect(base.get()).not.toBe(defaults)
+    expect(defaults).toEqual({ theme: 'dark' })
+  })
+  it('ignores defaults when the settings object already exists', async () => {
+    const base = memoryStorage<Record<string, unknown>>({ volume: 1 })
+    const f = fieldStorage(base, 'language', { defaults: { theme: 'dark' } })
+    await f.set('es')
+    expect(base.get()).toEqual({ volume: 1, language: 'es' })
+  })
+  it('writes only the field without options, as in 0.1.0', async () => {
+    const base = memoryStorage<Record<string, unknown>>()
+    await fieldStorage(base, 'language').set('es')
+    expect(base.get()).toEqual({ language: 'es' })
+  })
   it('swallows errors', async () => {
     const bad: any = { get: () => { throw new Error('x') }, set: () => { throw new Error('x') } }
     const f = fieldStorage(bad, 'language')

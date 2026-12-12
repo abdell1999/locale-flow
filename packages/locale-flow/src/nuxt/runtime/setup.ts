@@ -6,7 +6,7 @@ import { createLocaleStore } from '../../core/store'
 import { cookieStorage, localStorageStorage } from '../../core/storage'
 import { localeOptions } from '../../core/options'
 import { normalizeTag } from '../../core/tags'
-import { applyDocumentLang } from '../../core/document'
+import { isRtl } from '../../core/document'
 import type { LocaleFlowModuleOptions } from '../options'
 
 /** The part of the Nuxt app `setupLocaleFlow` uses; a real `NuxtApp` fits it. */
@@ -32,6 +32,9 @@ interface NuxtI18n {
   locale: unknown
   setLocale(code: string): unknown
 }
+
+/** In an app without SSR, how long mount waits for the first `$i18n.setLocale` (its messages). */
+const BOOT_TIMEOUT_MS = 3000
 
 function isI18n(value: unknown): value is NuxtI18n {
   return !!value && typeof (value as NuxtI18n).setLocale === 'function'
@@ -175,27 +178,52 @@ export function setupLocaleFlow(
   // After a failed $i18n.setLocale the store and $i18n disagree; compare with the saved
   // preference then, or choosing the store's locale in a switcher would not be saved.
   let diverged = false
-  /** The `<html lang>` this plugin last wrote (SPA only); once something else rewrites it, the app owns it. */
-  let ownLang: string | null | undefined
-  const writeLang = (code: string, boot: boolean) => {
-    if (!spa || typeof document === 'undefined') return
+  /** The `<html lang>` / `dir` values this plugin last wrote or found at boot (SPA only). */
+  let ownLang: string | null = null
+  let ownDir: string | null = null
+  /**
+   * SPA only. `lang`: written on unpinned routes when it is absent or still the value this plugin
+   * last wrote, so an app that writes its own (useHead) wins. `dir`: when it is absent or still ours,
+   * it follows whatever `lang` is, ours or the app's.
+   */
+  const reconcileDocument = () => {
+    if (!spa || typeof document === 'undefined' || !document.documentElement) return
     const el = document.documentElement
-    if (!el) return
-    if (!boot && (ownLang === undefined || el.getAttribute('lang') !== ownLang)) {
-      ownLang = undefined
-      return
+    let lang = el.getAttribute('lang')
+    const code = following.value ? store.getState().locale : currentI18n()
+    if (code && !pinned() && (lang === null || lang === ownLang)) {
+      const want = code.trim().replace(/_/g, '-')
+      if (lang !== want) el.setAttribute('lang', want)
+      lang = ownLang = want
     }
-    applyDocumentLang(code)
-    ownLang = el.getAttribute('lang')
+    const dir = el.getAttribute('dir')
+    if (lang !== null && (dir === null || dir === ownDir)) {
+      const want = isRtl(lang) ? 'rtl' : 'ltr'
+      if (dir !== want) el.setAttribute('dir', want)
+      ownDir = want
+    }
   }
-  const sync = async (boot = false) => {
+  const sync = async () => {
     // A pinned page sets its own locale; a choice made there is saved and applied on leaving.
-    if (pinned()) return
-    const target = store.getState().locale
-    const ok = await pushToI18n(target)
-    diverged = !ok
-    following.value = ok
-    if (ok && !pinned()) writeLang(target, boot)
+    if (!pinned()) {
+      const ok = await pushToI18n(store.getState().locale)
+      diverged = !ok
+      following.value = ok
+    }
+    reconcileDocument()
+  }
+  const watchDocument = () => {
+    if (!spa || typeof document === 'undefined' || !document.documentElement) return
+    const el = document.documentElement
+    // What the shell had at boot may be replaced, as if this plugin had written it.
+    ownLang = el.getAttribute('lang')
+    ownDir = el.getAttribute('dir')
+    if (typeof MutationObserver !== 'function') return
+    // A page's head removing or changing lang (for example when a pinned page unmounts).
+    const observer = new MutationObserver(() => reconcileDocument())
+    observer.observe(el, { attributes: true, attributeFilter: ['lang', 'dir'] })
+    const app = nuxtApp.vueApp as { onUnmount?: (fn: () => void) => void }
+    app.onUnmount?.(() => observer.disconnect())
   }
   const start = async (boot: boolean) => {
     await store.ready
@@ -207,7 +235,14 @@ export function setupLocaleFlow(
     watch(pinned, (isPinned) => {
       if (!isPinned) void sync()
     })
-    await sync(boot)
+    if (!boot) return sync()
+    watchDocument()
+    // Mount waits for the messages, but not forever: after the timeout the app mounts in the
+    // locale $i18n has, and the switch completes when the messages arrive.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([sync(), new Promise<void>((resolve) => (timer = setTimeout(resolve, BOOT_TIMEOUT_MS)))])
+    clearTimeout(timer)
+    reconcileDocument()
   }
   // Nuxt awaits app:created before mounting, and its router has resolved the first route by then.
   if (spa) nuxtApp.hook('app:created', () => start(true))

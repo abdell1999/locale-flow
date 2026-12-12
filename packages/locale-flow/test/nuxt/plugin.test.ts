@@ -1,6 +1,6 @@
 import { Window } from 'happy-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, defineComponent, h, ref, type Ref } from 'vue'
+import { createApp, defineComponent, h, ref, type App, type Ref } from 'vue'
 import { useLocale, type UseLocale } from 'locale-flow/vue'
 
 const state = vi.hoisted(() => ({
@@ -93,6 +93,7 @@ function setup(
   const mounted = async () => {
     for (const fn of hooks['app:mounted'] ?? []) await fn()
   }
+  apps.push(vueApp)
   const mount = () => vueApp.mount(document.createElement('div'))
   /** What Nuxt does on the client: plugins, app:created, mount, app:mounted. */
   const boot = async () => {
@@ -104,6 +105,9 @@ function setup(
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
+
+/** Every app the helper made; unmounted after each test so their <html> observers stop. */
+const apps: App[] = []
 
 // Node 26 defines a global `localStorage` getter that shadows happy-dom's; install a real one.
 const realStorage = new Window().localStorage
@@ -118,6 +122,14 @@ beforeEach(() => {
   setLanguages(['en-GB'])
 })
 afterEach(() => {
+  for (const app of apps.splice(0)) {
+    try {
+      if (!app._container) app.mount(document.createElement('div'))
+      app.unmount()
+    } catch {
+      // an app without $i18n has no useLocale() to mount
+    }
+  }
   if (languages) Object.defineProperty(globalThis.navigator, 'languages', languages)
   else delete (globalThis.navigator as { languages?: unknown }).languages
   clearCookies()
@@ -569,5 +581,118 @@ describe('after-hydration on pinned routes (definePageMeta({ localeFlow: { pinne
     await t.mounted()
     t.locale.value = 'en'
     expect(cookieValue('locale-flow')).toBe('en')
+  })
+})
+
+describe('review fixes: <html lang dir> ownership and boot timeout in an ssr: false app', () => {
+  const pinned = (path: string): FakeRoute => ({ path, meta: { localeFlow: { pinned: true } } })
+  const free = (path: string): FakeRoute => ({ path, meta: {} })
+  const html = document.documentElement
+  beforeEach(() => {
+    html.removeAttribute('lang')
+    html.removeAttribute('dir')
+  })
+
+  it('writes lang again after a pinned page whose head removed it on leaving', async () => {
+    const route = ref(free('/'))
+    const t = setup({ serverRendered: false, route })
+    await t.boot()
+    expect(html.getAttribute('lang')).toBe('en')
+    route.value = pinned('/es')
+    await flush()
+    html.setAttribute('lang', 'es') // the pinned page's useHead
+    await flush()
+    route.value = free('/')
+    html.removeAttribute('lang') // unhead removes it when the page unmounts
+    await flush()
+    expect(html.getAttribute('lang')).toBe('en')
+    await t.api.setLocale('es')
+    await flush()
+    expect(html.getAttribute('lang')).toBe('es')
+  })
+
+  it("an app's own lang on an unpinned page still wins", async () => {
+    const t = setup({ serverRendered: false })
+    await t.boot()
+    html.setAttribute('lang', 'en-GB')
+    await flush()
+    await t.api.setLocale('es')
+    await flush()
+    expect(html.getAttribute('lang')).toBe('en-GB')
+  })
+
+  it('dir follows the lang the app wrote once the app owns lang', async () => {
+    setLanguages(['ar'])
+    const t = setup({ serverRendered: false, codes: ['es', 'en', 'ar'] })
+    await t.boot()
+    expect(html.getAttribute('dir')).toBe('rtl')
+    html.setAttribute('lang', 'es-ES') // the app's useHead takes over lang, not dir
+    await flush()
+    expect(html.getAttribute('dir')).toBe('ltr')
+  })
+
+  it('leaves a dir the app wrote alone', async () => {
+    const t = setup({ serverRendered: false })
+    await t.boot()
+    html.setAttribute('dir', 'rtl')
+    html.setAttribute('lang', 'en-x-test')
+    await flush()
+    expect(html.getAttribute('dir')).toBe('rtl')
+  })
+
+  it('first route pinned: lang is written after leaving it', async () => {
+    const route = ref(pinned('/en'))
+    const t = setup({ serverRendered: false, route, locale: 'es' })
+    await t.boot()
+    expect(html.hasAttribute('lang')).toBe(false)
+    t.locale.value = 'en' // the page's own locale
+    route.value = free('/')
+    await flush()
+    await flush()
+    expect(t.setLocale).not.toHaveBeenCalled() // en is already shown
+    expect(html.getAttribute('lang')).toBe('en')
+  })
+
+  it('a failed boot setLocale still writes the lang that is shown, and later switches update it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const t = setup({ serverRendered: false, rejectFirst: true })
+    await t.boot()
+    expect(html.getAttribute('lang')).toBe('es')
+    await t.api.setLocale('en')
+    await flush()
+    expect(html.getAttribute('lang')).toBe('en')
+  })
+
+  it('mounts after 3 s when the messages hang, and switches once they arrive', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish!: () => void
+      const t = setup({
+        serverRendered: false,
+        setLocaleImpl: (code, locale) =>
+          new Promise<void>((resolve) => {
+            finish = () => {
+              locale.value = code
+              resolve()
+            }
+          }),
+      })
+      let done = false
+      void t.created().then(() => {
+        done = true
+      })
+      await vi.advanceTimersByTimeAsync(2999)
+      expect(done).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(done).toBe(true)
+      t.mount()
+      expect(t.locale.value).toBe('es')
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(t.locale.value).toBe('en')
+      expect(t.api.locale.value).toBe('en')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

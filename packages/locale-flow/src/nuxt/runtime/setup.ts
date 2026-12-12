@@ -6,6 +6,7 @@ import { createLocaleStore } from '../../core/store'
 import { cookieStorage, localStorageStorage } from '../../core/storage'
 import { localeOptions } from '../../core/options'
 import { normalizeTag } from '../../core/tags'
+import { applyDocumentLang } from '../../core/document'
 import type { LocaleFlowModuleOptions } from '../options'
 
 /** The part of the Nuxt app `setupLocaleFlow` uses; a real `NuxtApp` fits it. */
@@ -14,7 +15,15 @@ export interface LocaleFlowNuxtApp {
   /** @nuxtjs/i18n's `$i18n`. */
   $i18n?: unknown
   ssrContext?: unknown
-  hook(name: 'app:mounted', fn: () => unknown): unknown
+  /**
+   * Nuxt's payload. `serverRendered: false` (Nuxt's SPA renderer: `ssr: false`, a route rule
+   * `ssr: false`, the SPA fallback page) means nothing is hydrated, so after-hydration mode
+   * applies the locale before the app mounts.
+   */
+  payload?: { serverRendered?: boolean }
+  /** vue-router (`nuxtApp.$router`), read for `route.meta.localeFlow.pinned`. Optional. */
+  $router?: unknown
+  hook(name: 'app:created' | 'app:mounted', fn: () => unknown): unknown
 }
 
 /** The part of @nuxtjs/i18n's `$i18n` this plugin uses. `localeCodes` and `locale` may be refs. */
@@ -26,6 +35,13 @@ interface NuxtI18n {
 
 function isI18n(value: unknown): value is NuxtI18n {
   return !!value && typeof (value as NuxtI18n).setLocale === 'function'
+}
+
+/** True when the route's meta has `localeFlow: { pinned: true }` (set with `definePageMeta`). */
+function isPinnedRoute(router: unknown): boolean {
+  const route = unref((router as { currentRoute?: unknown } | null | undefined)?.currentRoute) as { meta?: unknown } | undefined
+  const flag = (route?.meta as { localeFlow?: unknown } | null | undefined)?.localeFlow
+  return !!flag && typeof flag === 'object' && (flag as { pinned?: unknown }).pinned === true
 }
 
 /**
@@ -92,15 +108,24 @@ export function setupLocaleFlow(
   store.subscribe(() => {
     state.value = store.getState()
   })
+  /** No server HTML to match (after-hydration only): apply the locale before mount, at app:created. */
+  const spa = mode === 'after-hydration' && nuxtApp.payload?.serverRendered === false
+  /** On a pinned route the page owns the locale: not applied, not saved (after-hydration only). */
+  const pinned = () => mode === 'after-hydration' && isPinnedRoute(nuxtApp.$router)
   /** True once (after-hydration only) the store's locale has been applied to $i18n. */
   const following = ref(false)
-  /** True after app:mounted. Until then `preference` matches the server (systemValue), so hydration matches. */
-  const hydrated = ref(false)
+  /**
+   * True after app:mounted. Until then `preference` matches the server (systemValue), so hydration
+   * matches. Without server HTML there is nothing to match, so it starts true.
+   */
+  const hydrated = ref(spa)
   nuxtApp.hook('app:mounted', () => {
     hydrated.value = true
   })
   const handle: UseLocale = {
-    locale: readonly(computed(() => (following.value ? state.value.locale : (currentI18n() ?? state.value.locale)))),
+    locale: readonly(
+      computed(() => (following.value && !pinned() ? state.value.locale : (currentI18n() ?? state.value.locale))),
+    ),
     preference: readonly(computed(() => (hydrated.value ? state.value.preference : systemValue))),
     systemValue,
     setLocale: (value) => store.setLocale(value),
@@ -124,10 +149,11 @@ export function setupLocaleFlow(
     }
   }
   /** Save $i18n.locale changes made elsewhere (language switcher, prefixed route). */
-  const persistI18nChanges = (differsFrom: () => string) =>
+  const persistI18nChanges = (differsFrom: () => string, skip: () => boolean = () => false) =>
     watch(
       currentI18n,
       (code) => {
+        if (skip()) return
         const match = toAvailable(code)
         if (match === undefined || match === differsFrom()) return
         try {
@@ -149,18 +175,42 @@ export function setupLocaleFlow(
   // After a failed $i18n.setLocale the store and $i18n disagree; compare with the saved
   // preference then, or choosing the store's locale in a switcher would not be saved.
   let diverged = false
-  const sync = async () => {
-    const ok = await pushToI18n(store.getState().locale)
+  /** The `<html lang>` this plugin last wrote (SPA only); once something else rewrites it, the app owns it. */
+  let ownLang: string | null | undefined
+  const writeLang = (code: string, boot: boolean) => {
+    if (!spa || typeof document === 'undefined') return
+    const el = document.documentElement
+    if (!el) return
+    if (!boot && (ownLang === undefined || el.getAttribute('lang') !== ownLang)) {
+      ownLang = undefined
+      return
+    }
+    applyDocumentLang(code)
+    ownLang = el.getAttribute('lang')
+  }
+  const sync = async (boot = false) => {
+    // A pinned page sets its own locale; a choice made there is saved and applied on leaving.
+    if (pinned()) return
+    const target = store.getState().locale
+    const ok = await pushToI18n(target)
     diverged = !ok
     following.value = ok
+    if (ok && !pinned()) writeLang(target, boot)
   }
-  nuxtApp.hook('app:mounted', async () => {
+  const start = async (boot: boolean) => {
     await store.ready
     store.subscribe(() => {
       void sync()
     })
-    persistI18nChanges(() => (diverged ? store.getState().preference : store.getState().locale))
-    await sync()
-  })
+    persistI18nChanges(() => (diverged ? store.getState().preference : store.getState().locale), pinned)
+    // Leaving a pinned route: apply the saved choice or the browser language, as on any route.
+    watch(pinned, (isPinned) => {
+      if (!isPinned) void sync()
+    })
+    await sync(boot)
+  }
+  // Nuxt awaits app:created before mounting, and its router has resolved the first route by then.
+  if (spa) nuxtApp.hook('app:created', () => start(true))
+  else nuxtApp.hook('app:mounted', () => start(false))
   return handle
 }

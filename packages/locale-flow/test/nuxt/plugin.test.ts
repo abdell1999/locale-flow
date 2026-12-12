@@ -38,13 +38,28 @@ function setLanguages(list: string[]) {
 type PluginDef = { name: string; dependsOn: string[]; setup(app: unknown): void }
 const def = plugin as unknown as PluginDef
 
+type FakeRoute = { path: string; meta?: Record<string, unknown> }
+
 function setup(
-  opts: { locale?: string; codes?: string[] | Ref<string[]>; i18n?: false; server?: boolean; rejectFirst?: boolean } = {},
+  opts: {
+    locale?: string
+    codes?: string[] | Ref<string[]>
+    i18n?: false
+    server?: boolean
+    rejectFirst?: boolean
+    /** `nuxtApp.payload.serverRendered`; left out, there is no payload. */
+    serverRendered?: boolean
+    /** `nuxtApp.$router.currentRoute`; left out, there is no router. */
+    route?: Ref<FakeRoute>
+    /** Replaces $i18n.setLocale (it must still set `locale`). */
+    setLocaleImpl?: (code: string, locale: Ref<string>) => Promise<void>
+  } = {},
 ) {
   const hooks: Record<string, Hook[]> = {}
   const locale = ref(opts.locale ?? 'es')
   let rejectNext = !!opts.rejectFirst
   const setLocale = vi.fn(async (code: string) => {
+    if (opts.setLocaleImpl) return opts.setLocaleImpl(code, locale)
     if (rejectNext) {
       rejectNext = false
       throw new Error('messages failed to load')
@@ -65,16 +80,27 @@ function setup(
     vueApp,
     ...(opts.i18n === false ? {} : { $i18n: i18n }),
     ...(opts.server ? { ssrContext: {} } : {}),
+    ...(opts.serverRendered === undefined ? {} : { payload: { serverRendered: opts.serverRendered } }),
+    ...(opts.route ? { $router: { currentRoute: opts.route } } : {}),
     hook: (name: string, fn: Hook) => {
       ;(hooks[name] ||= []).push(fn)
     },
   }
   def.setup(nuxtApp)
+  const created = async () => {
+    for (const fn of hooks['app:created'] ?? []) await fn()
+  }
   const mounted = async () => {
     for (const fn of hooks['app:mounted'] ?? []) await fn()
   }
   const mount = () => vueApp.mount(document.createElement('div'))
-  return { hooks, locale, setLocale, mounted, mount, get api() { return api } }
+  /** What Nuxt does on the client: plugins, app:created, mount, app:mounted. */
+  const boot = async () => {
+    await created()
+    mount()
+    await mounted()
+  }
+  return { hooks, locale, setLocale, created, mounted, mount, boot, get api() { return api } }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -322,5 +348,226 @@ describe('nuxt runtime plugin, nuxtApp.$localeFlow', () => {
     }
     expect(typeof result.provide?.localeFlow?.setLocale).toBe('function')
     expect(result.provide?.localeFlow?.locale.value).toBe('es')
+  })
+})
+
+describe('after-hydration in an app that was not server-rendered (ssr: false)', () => {
+  it('applies the browser language at app:created, before the app mounts', async () => {
+    const t = setup({ serverRendered: false })
+    await t.created()
+    expect(t.setLocale).toHaveBeenCalledTimes(1)
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+    expect(t.locale.value).toBe('en')
+    t.setLocale.mockClear()
+    t.mount()
+    await t.mounted()
+    expect(t.setLocale).not.toHaveBeenCalled()
+  })
+
+  it('applies the saved choice before mount', async () => {
+    setLanguages(['es-ES'])
+    document.cookie = 'locale-flow=en; path=/'
+    const t = setup({ serverRendered: false })
+    await t.created()
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+  })
+
+  it('app:created waits until $i18n.setLocale has loaded the messages', async () => {
+    let finish!: () => void
+    const t = setup({
+      serverRendered: false,
+      setLocaleImpl: (code, locale) =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            locale.value = code
+            resolve()
+          }
+        }),
+    })
+    let done = false
+    const created = t.created().then(() => {
+      done = true
+    })
+    await flush()
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+    expect(done).toBe(false)
+    finish()
+    await created
+    expect(done).toBe(true)
+  })
+
+  it('sets <html lang dir> before mount', async () => {
+    document.documentElement.removeAttribute('lang')
+    document.documentElement.removeAttribute('dir')
+    setLanguages(['ar-EG'])
+    const t = setup({ serverRendered: false, codes: ['es', 'en', 'ar'] })
+    await t.created()
+    expect(document.documentElement.getAttribute('lang')).toBe('ar')
+    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
+  })
+
+  it('keeps <html lang> in step while nobody else writes it, then leaves it to the app', async () => {
+    document.documentElement.removeAttribute('lang')
+    const t = setup({ serverRendered: false })
+    t.mount()
+    await t.created()
+    expect(document.documentElement.getAttribute('lang')).toBe('en')
+    await t.api.setLocale('es')
+    await flush()
+    expect(document.documentElement.getAttribute('lang')).toBe('es')
+    // The app's useHead takes over <html lang>.
+    document.documentElement.setAttribute('lang', 'es-ES')
+    await t.api.setLocale('en')
+    await flush()
+    expect(t.locale.value).toBe('en')
+    expect(document.documentElement.getAttribute('lang')).toBe('es-ES')
+  })
+
+  it('preference and locale show the saved choice from the first render', async () => {
+    document.cookie = 'locale-flow=en; path=/'
+    const t = setup({ serverRendered: false })
+    t.mount()
+    expect(t.api.preference.value).toBe('en')
+    await t.created()
+    expect(t.api.locale.value).toBe('en')
+    expect(t.api.preference.value).toBe('en')
+  })
+
+  it('saves later $i18n.locale changes and forwards useLocale().setLocale', async () => {
+    const t = setup({ serverRendered: false })
+    t.mount()
+    await t.created()
+    t.setLocale.mockClear()
+    t.locale.value = 'es'
+    expect(cookieValue('locale-flow')).toBe('es')
+    expect(t.setLocale).not.toHaveBeenCalled()
+    await t.api.setLocale('en')
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+    expect(cookieValue('locale-flow')).toBe('en')
+  })
+
+  it('a server-rendered or prerendered app still waits for app:mounted', async () => {
+    for (const serverRendered of [true, undefined]) {
+      clearCookies()
+      const t = setup({ serverRendered })
+      t.mount()
+      await t.created()
+      expect(t.setLocale).not.toHaveBeenCalled()
+      expect(t.api.preference.value).toBe('system')
+      await t.mounted()
+      expect(t.setLocale).toHaveBeenCalledWith('en')
+    }
+  })
+
+  it('prefix mode is unchanged', async () => {
+    state.config.public = { localeFlow: { mode: 'prefix', storage: 'cookie', key: 'locale-flow' } }
+    const t = setup({ serverRendered: false })
+    await t.boot()
+    expect(t.setLocale).not.toHaveBeenCalled()
+  })
+})
+
+describe('after-hydration on pinned routes (definePageMeta({ localeFlow: { pinned: true } }))', () => {
+  const pinned = (path: string): FakeRoute => ({ path, meta: { localeFlow: { pinned: true } } })
+  const free = (path: string): FakeRoute => ({ path, meta: {} })
+
+  it('does not switch the locale when the app lands on a pinned route', async () => {
+    const route = ref(pinned('/convertir/pdf-a-word'))
+    const t = setup({ route })
+    t.mount()
+    await t.mounted()
+    expect(t.setLocale).not.toHaveBeenCalled()
+    expect(t.api.locale.value).toBe('es')
+  })
+
+  it('does not save the locale a pinned page sets', async () => {
+    const route = ref(pinned('/en'))
+    const t = setup({ route })
+    await t.mounted()
+    t.locale.value = 'en' // the page's own useForceLocale
+    expect(cookieValue('locale-flow')).toBeUndefined()
+    expect(t.setLocale).not.toHaveBeenCalled()
+  })
+
+  it('useLocale().setLocale on a pinned page saves the choice without switching the page', async () => {
+    const route = ref(pinned('/convertir/pdf-a-word'))
+    const t = setup({ route })
+    t.mount()
+    await t.mounted()
+    await t.api.setLocale('en')
+    await flush()
+    expect(cookieValue('locale-flow')).toBe('en')
+    expect(t.api.preference.value).toBe('en')
+    expect(t.setLocale).not.toHaveBeenCalled()
+    expect(t.api.locale.value).toBe('es')
+  })
+
+  it('leaving a pinned route applies the saved choice', async () => {
+    document.cookie = 'locale-flow=en; path=/'
+    const route = ref(pinned('/convertir/pdf-a-word'))
+    const t = setup({ route })
+    t.mount()
+    await t.mounted()
+    expect(t.setLocale).not.toHaveBeenCalled()
+    route.value = free('/')
+    await flush()
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+    expect(t.api.locale.value).toBe('en')
+    expect(cookieValue('locale-flow')).toBe('en')
+  })
+
+  it('leaving a pinned route applies the browser language when nothing is saved', async () => {
+    const route = ref(pinned('/convertir/pdf-a-word'))
+    const t = setup({ route })
+    await t.mounted()
+    route.value = free('/')
+    await flush()
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+    expect(cookieValue('locale-flow')).toBeUndefined()
+  })
+
+  it('entering a pinned route: the page locale is neither saved nor overridden', async () => {
+    const route = ref(free('/'))
+    const t = setup({ route })
+    t.mount()
+    await t.mounted()
+    expect(t.locale.value).toBe('en')
+    t.setLocale.mockClear()
+    route.value = pinned('/convertir/pdf-a-word')
+    await flush()
+    t.locale.value = 'es' // the page's own useForceLocale
+    await flush()
+    expect(t.locale.value).toBe('es')
+    expect(t.setLocale).not.toHaveBeenCalled()
+    expect(cookieValue('locale-flow')).toBeUndefined()
+    expect(t.api.locale.value).toBe('es')
+  })
+
+  it('routes without the flag behave as before', async () => {
+    const route = ref<FakeRoute>({ path: '/', meta: { localeFlow: { pinned: false } } })
+    const t = setup({ route })
+    await t.mounted()
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+  })
+
+  it('ssr: false app landing on a pinned route: nothing applied before mount, <html lang> left to the page', async () => {
+    document.documentElement.removeAttribute('lang')
+    const route = ref(pinned('/en'))
+    const t = setup({ route, serverRendered: false, locale: 'es' })
+    await t.boot()
+    expect(t.setLocale).not.toHaveBeenCalled()
+    expect(document.documentElement.hasAttribute('lang')).toBe(false)
+    route.value = free('/')
+    await flush()
+    expect(t.setLocale).toHaveBeenCalledWith('en')
+  })
+
+  it('prefix mode ignores the flag and saves the route locale', async () => {
+    state.config.public = { localeFlow: { mode: 'prefix', storage: 'cookie', key: 'locale-flow' } }
+    const route = ref(pinned('/en/'))
+    const t = setup({ route })
+    await t.mounted()
+    t.locale.value = 'en'
+    expect(cookieValue('locale-flow')).toBe('en')
   })
 })

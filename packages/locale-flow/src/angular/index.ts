@@ -15,8 +15,11 @@ export interface LocaleService {
   systemValue: string
   /** Current locale; emits the current value on subscribe, completes when the injector is destroyed. */
   locale$: Observable<string>
-  /** An entry of `available` or `systemValue`; otherwise throws `RangeError`. */
-  setLocale(value: string): void
+  /**
+   * An entry of `available` or `systemValue`; otherwise throws `RangeError`. Resolves when the
+   * write has finished; never rejects.
+   */
+  setLocale(value: string): Promise<void>
   /** Options for a language picker, each named in its own language. */
   options: { code: string; name: string }[]
   store: LocaleStore

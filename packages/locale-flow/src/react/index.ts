@@ -10,7 +10,8 @@ export interface UseLocale {
   preference: string
   /** The value meaning "follow the system", for pickers. */
   systemValue: string
-  setLocale(value: string): void
+  /** See `LocaleStore.setLocale`: resolves when the write has finished, never rejects. */
+  setLocale(value: string): Promise<void>
   options: { code: string; name: string }[]
 }
 

@@ -68,15 +68,15 @@ const store = createLocaleStore({
 
 store.getState()      // first visit, Spanish browser: { locale: 'es', preference: 'system' }
                       // returning user who chose Arabic: { locale: 'ar', preference: 'ar' }
-store.setLocale('ar') // saves the choice and updates the state
-store.setLocale(store.systemValue) // go back to following the browser
+store.setLocale('ar') // updates the state now and saves the choice
+await store.setLocale(store.systemValue) // back to following the browser, once saved
 await store.ready     // the saved value has been read; never rejects
 ```
 
 - `getState()` returns `{ locale, preference }`. `locale` is the entry of `available` in use. `preference` is the saved entry, or the system value.
 - A storage that answers synchronously (`localStorageStorage`, `cookieStorage`, `memoryStorage`, or your own `get()` that returns a plain value) is read while the store is created, so the first `getState()` already has the saved choice and nothing flips after the first paint. An async storage (`extensionStorage`, `fieldStorage`, a `get()` that returns a promise) is applied when `ready` resolves; until then the state comes from the browser languages.
 - `subscribe(listener)` returns an unsubscribe function. `onChange` receives the same states. If a listener calls `setLocale`, the newer state reaches every listener and the older one is not delivered again, so everyone ends on the latest state.
-- `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError`. If it runs before `ready` resolves, the user's choice wins over the late storage read. With an async storage, the store ignores the echo of its own writes that are still in flight, so the last `setLocale` wins even when the storage reports the older value late.
+- `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError` right away, before any promise exists. The state changes at once; the returned promise resolves when the storage write has finished, and never rejects (a failed write still resolves), so you can `await` it before closing a popup or reloading. The `setLocale` of the Vue, Nuxt, React and Angular adapters returns the same promise. If it runs before `ready` resolves, the user's choice wins over the late storage read. With an async storage, the store ignores the echo of its own writes that are still in flight, so the last `setLocale` wins even when the storage reports the older value late.
 - `available` is a frozen copy of the list you passed; changing your array later has no effect. `systemValue` is the value meaning "follow the browser" (`'system'` unless you set another), handy for the "Automatic" entry of a picker. `localeOptions(available)` gives `{ code, name }[]` for a language picker, each language named in its own language (`names` overrides a name).
 - `documentLang` (on by default) sets `<html lang>` and `dir` (`rtl` for `ar`, `he`, `fa`, `ur`). Pass `false` to leave the document alone.
 - `destroy()` stops watching the storage.
@@ -234,7 +234,7 @@ $localeFlow.setLocale('es')
 
 Inside your own `defineNuxtPlugin` setup, read it through `useNuxtApp().$localeFlow`, because the setup parameter types it as `unknown`.
 
-On the server `$localeFlow` is read-only: `locale` follows what `@nuxtjs/i18n` renders, `preference` is the system value and `setLocale` does nothing.
+On the server `$localeFlow` is read-only: `locale` follows what `@nuxtjs/i18n` renders, `preference` is the system value and `setLocale` does nothing (its promise resolves at once).
 
 In `after-hydration` mode, `@nuxtjs/i18n` has `detectBrowserLanguage` on unless you turn it off, and then two detectors pick the language. In dev the module logs a warning when it is on. Set `i18n: { detectBrowserLanguage: false }` and let locale-flow decide.
 
@@ -384,8 +384,10 @@ export const i18n = createExtensionLocale({
 await i18n.ready
 i18n.t('greeting', 'Ana')            // $1 in messages.json
 i18n.subscribe(() => render())       // after the messages of a new locale have loaded
-i18n.store.setLocale('es')
+await i18n.setLocale('es')           // saved, and the Spanish messages loaded
 ```
+
+- `i18n.setLocale(value)` calls `store.setLocale(value)` and resolves once the choice is saved and the messages of the new locale have loaded or failed (`onError` is called as usual). It never rejects, and a call overtaken by a newer one still resolves. An unknown value throws a `RangeError` right away. `store.setLocale` also works, but only waits for the write.
 
 - With WXT or another wrapper, pass its API object as `api` (`createExtensionLocale({ api: browser, ... })`) instead of relying on the `browser` and `chrome` globals. The same `api` argument exists on `extensionStorage(key, area, api)`, `extensionPreferences(api)`, `loadMessages` and `loadMessagesBatch` (as an option) and `registerLocaleRelay({ api })`.
 - While the preference is the system value, `t()` is `chrome.i18n.getMessage`. After the user chooses a language, `t()` loads that locale's `_locales/<locale>/messages.json`. It looks in the chosen locale, then in `defaultLocale`, then in `chrome.i18n`, and finally returns the key. It never throws.

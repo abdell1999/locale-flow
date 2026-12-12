@@ -348,6 +348,12 @@ export interface ExtensionLocale {
   t(key: string, substitutions?: Substitutions): string
   /** Store ready and messages loaded. Never rejects. */
   ready: Promise<void>
+  /**
+   * `store.setLocale(value)`, then waits: resolves once the storage write has finished and the
+   * messages of the new locale have loaded or failed (`onError` is called as usual). Never rejects;
+   * a call overtaken by a newer one still resolves. An unknown value throws `RangeError` synchronously.
+   */
+  setLocale(value: string): Promise<void>
   /** Fires after the messages for a new locale are loaded. */
   subscribe(listener: () => void): () => void
 }
@@ -500,6 +506,16 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
       return getMessage(key, substitutions)
     },
     ready,
+    setLocale(value) {
+      const written = store.setLocale(value)
+      // An unchanged state notifies nobody; before `ready` the current state may not be synced yet.
+      const state = store.getState()
+      if (state !== synced) current = sync(state)
+      return Promise.all([written, current]).then(
+        () => undefined,
+        () => undefined,
+      )
+    },
     subscribe(listener) {
       listeners.add(listener)
       return () => {

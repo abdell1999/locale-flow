@@ -732,3 +732,96 @@ describe('remembered locale for <html lang>', () => {
     expect(localStorage.getItem(KEY)).toBe('ar')
   })
 })
+
+describe('ExtensionLocale.setLocale', () => {
+  it('resolves after the write and the late messages of the new locale', async () => {
+    stubBrowser()
+    delays = { es: [30] }
+    let release!: () => void
+    const storage = {
+      get: () => null,
+      set: () => new Promise<void>((resolve) => (release = resolve)),
+    }
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage })
+    await loc.ready
+    let done = false
+    const result = loc.setLocale('es').then(() => {
+      done = true
+    })
+    await wait(50)
+    expect(loc.t('title')).toBe('Título')
+    expect(done).toBe(false) // the write has not settled yet
+    release()
+    await result
+    expect(done).toBe(true)
+    expect(loc.store.getState()).toEqual({ locale: 'es', preference: 'es' })
+  })
+
+  it('does not resolve before the messages have loaded', async () => {
+    stubBrowser()
+    delays = { es: [30] }
+    const loc = createExtensionLocale({ available: ['en', 'es'] })
+    await loc.ready
+    let done = false
+    const result = loc.setLocale('es').then(() => {
+      done = true
+    })
+    await wait(5)
+    expect(done).toBe(false)
+    await result
+    expect(loc.t('title')).toBe('Título')
+  })
+
+  it('resolves when the messages fail, and onError still gets the error', async () => {
+    stubBrowser()
+    const onError = vi.fn()
+    const loc = createExtensionLocale({ available: ['en', 'de'], onError })
+    await loc.ready
+    await expect(loc.setLocale('de')).resolves.toBeUndefined()
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de', context: 'page' }))
+    expect(loc.t('title')).toBe('Title')
+  })
+
+  it('resolves when the storage rejects', async () => {
+    stubBrowser()
+    const storage = { get: () => null, set: () => Promise.reject(new Error('quota')) }
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage })
+    await loc.ready
+    await expect(loc.setLocale('es')).resolves.toBeUndefined()
+    expect(loc.t('title')).toBe('Título')
+  })
+
+  it('a superseded call still resolves', async () => {
+    stubBrowser()
+    delays = { fr: [30] }
+    const loc = createExtensionLocale({ available: ['en', 'es', 'fr'] })
+    await loc.ready
+    const first = loc.setLocale('fr')
+    const second = loc.setLocale('es')
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
+    expect(loc.t('title')).toBe('Título')
+  })
+
+  it('back to the system value resolves', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('es') })
+    await loc.ready
+    await expect(loc.setLocale('system')).resolves.toBeUndefined()
+    expect(loc.t('title')).toBe('title')
+  })
+
+  it('before ready, waits for the messages of the chosen locale', async () => {
+    stubBrowser()
+    delays = { es: [20] }
+    const storage = { get: () => new Promise<string | null>((r) => setTimeout(() => r(null), 10)), set: () => {} }
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage })
+    await loc.setLocale('es')
+    expect(loc.t('title')).toBe('Título')
+  })
+
+  it('throws RangeError synchronously for an unknown value', () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'] })
+    expect(() => loc.setLocale('xx')).toThrow(RangeError)
+  })
+})

@@ -69,7 +69,7 @@ export function setupLocaleFlow(
       locale: readonly(computed(() => currentI18n() ?? available[0] ?? '')),
       preference: readonly(ref(systemValue)),
       systemValue,
-      setLocale: () => {},
+      setLocale: () => Promise.resolve(),
       options: names,
     }
     provideLocale(nuxtApp.vueApp, handle)

@@ -34,8 +34,12 @@ export interface LocaleStore {
   readonly systemValue: string
   /** Frozen snapshot; the same object until the state changes. */
   getState(): LocaleState
-  /** An entry of `available` (compared normalized) or `systemValue`; otherwise throws `RangeError`. */
-  setLocale(value: string): void
+  /**
+   * An entry of `available` (compared normalized) or `systemValue`; otherwise throws `RangeError`
+   * synchronously. The state changes at once; the promise resolves when the storage write has
+   * finished. It never rejects: a failed write still resolves.
+   */
+  setLocale(value: string): Promise<void>
   subscribe(listener: (state: LocaleState) => void): () => void
   /**
    * Resolves once the saved value has been read. Never rejects. A storage whose
@@ -137,8 +141,11 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   // `watch` reports are the store's own echo and are ignored: the last `setLocale` wins.
   let writing = 0
 
-  /** Write `value` and count it as in flight until `set` returns, resolves or rejects. */
-  const write = (value: string) => {
+  /**
+   * Write `value` and count it as in flight until `set` returns, resolves or rejects.
+   * The promise resolves at that point and never rejects.
+   */
+  const write = (value: string): Promise<void> => {
     writing++
     let result: unknown
     try {
@@ -150,10 +157,10 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
       const done = () => {
         writing--
       }
-      Promise.resolve(result as PromiseLike<void>).then(done, done)
-    } else {
-      writing--
+      return Promise.resolve(result as PromiseLike<void>).then(done, done)
     }
+    writing--
+    return Promise.resolve()
   }
 
   let unwatch: (() => void) | undefined
@@ -188,8 +195,9 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
       else stored = findAvailable(value)
       if (stored === undefined) throw new RangeError(`[locale-flow] Unknown locale: ${String(value)}`)
       overridden = true
-      write(stored)
+      const written = write(stored)
       applySaved(stored)
+      return written
     },
     subscribe(listener) {
       listeners.add(listener)

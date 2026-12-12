@@ -256,6 +256,16 @@ describe('nuxt runtime plugin on the server', () => {
     expect(getItem).not.toHaveBeenCalled()
     expect(t.hooks['app:mounted']).toBeUndefined()
   })
+
+  it('useLocale().setLocale returns a resolved promise on the server and the client', async () => {
+    const server = setup({ server: true, locale: 'es' })
+    server.mount()
+    await expect(server.api.setLocale('en')).resolves.toBeUndefined()
+    const client = setup()
+    client.mount()
+    await client.mounted()
+    await expect(client.api.setLocale('es')).resolves.toBeUndefined()
+  })
 })
 
 describe('nuxt runtime plugin without @nuxtjs/i18n', () => {

@@ -465,3 +465,66 @@ describe('createLocaleStore with an async storage echo', () => {
     expect(store.getState().locale).toBe('fr')
   })
 })
+
+describe('setLocale returns a promise', () => {
+  /** A storage whose `set` stays pending until the test settles it. */
+  function heldStorage() {
+    const pending: { resolve: () => void; reject: (err: unknown) => void }[] = []
+    const storage: LocaleStorage<string> = {
+      get: () => null,
+      set: () =>
+        new Promise<void>((resolve, reject) => {
+          pending.push({ resolve, reject })
+        }),
+    }
+    return { storage, pending }
+  }
+
+  it('resolves with a synchronous storage', async () => {
+    const store = createLocaleStore({ ...base, storage: memoryStorage() })
+    const result = store.setLocale('es')
+    expect(result).toBeInstanceOf(Promise)
+    await expect(result).resolves.toBeUndefined()
+    expect(store.getState().locale).toBe('es')
+  })
+
+  it('resolves only after an async set has resolved', async () => {
+    const held = heldStorage()
+    const store = createLocaleStore({ ...base, storage: held.storage })
+    let done = false
+    const result = store.setLocale('es').then(() => {
+      done = true
+    })
+    expect(store.getState().locale).toBe('es')
+    await wait(5)
+    expect(done).toBe(false)
+    held.pending[0].resolve()
+    await result
+    expect(done).toBe(true)
+  })
+
+  it('resolves (never rejects) when set rejects', async () => {
+    const held = heldStorage()
+    const store = createLocaleStore({ ...base, storage: held.storage })
+    const result = store.setLocale('es')
+    held.pending[0].reject(new Error('quota'))
+    await expect(result).resolves.toBeUndefined()
+  })
+
+  it('resolves when set throws synchronously', async () => {
+    const storage: LocaleStorage<string> = {
+      get: () => null,
+      set: () => {
+        throw new Error('denied')
+      },
+    }
+    const store = createLocaleStore({ ...base, storage })
+    await expect(store.setLocale('es')).resolves.toBeUndefined()
+    expect(store.getState().locale).toBe('es')
+  })
+
+  it('still throws RangeError synchronously for an unknown value', () => {
+    const store = createLocaleStore({ ...base, storage: memoryStorage() })
+    expect(() => store.setLocale('xx')).toThrow(RangeError)
+  })
+})

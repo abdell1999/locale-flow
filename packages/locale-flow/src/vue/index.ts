@@ -29,7 +29,8 @@ export interface UseLocale {
   preference: Readonly<Ref<string>>
   /** The value meaning "follow the system", for pickers (`'system'` unless the store sets another). */
   systemValue: string
-  setLocale(value: string): void
+  /** See `LocaleStore.setLocale`: resolves when the write has finished, never rejects. */
+  setLocale(value: string): Promise<void>
   options: ComputedRef<{ code: string; name: string }[]>
 }
 

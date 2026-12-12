@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const kit = vi.hoisted(() => ({
   addPlugin: vi.fn(),
   addImports: vi.fn(),
+  warn: vi.fn(),
 }))
 
 vi.mock('@nuxt/kit', () => ({
@@ -11,6 +12,7 @@ vi.mock('@nuxt/kit', () => ({
   createResolver: () => ({ resolve: (p: string) => `/pkg/dist/nuxt/${p.replace('./', '')}` }),
   addPlugin: kit.addPlugin,
   addImports: kit.addImports,
+  useLogger: () => ({ warn: kit.warn }),
 }))
 
 import module, { alternateLinks, localeRedirectScript } from '../../src/nuxt/module'
@@ -70,6 +72,37 @@ describe('nuxt module', () => {
     const nuxt = fakeNuxt({}, { optimizeDeps: { exclude: ['other'] } })
     def.setup({ ...def.defaults }, nuxt)
     expect(nuxt.options.vite).toEqual({ optimizeDeps: { exclude: ['other', 'locale-flow', 'locale-flow/vue'] } })
+  })
+})
+
+describe('two-detector warning', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  function run(options: Record<string, unknown>, nuxtOptions: Record<string, unknown>) {
+    def.setup({ ...def.defaults, ...options }, { options: { runtimeConfig: {}, vite: {}, ...nuxtOptions } })
+  }
+
+  it('warns once in dev, after-hydration, with detectBrowserLanguage configured', () => {
+    run({}, { dev: true, i18n: { detectBrowserLanguage: { useCookie: true } } })
+    expect(kit.warn).toHaveBeenCalledTimes(1)
+    expect(kit.warn.mock.calls[0][0]).toContain('detectBrowserLanguage')
+    expect(kit.warn).toHaveBeenCalledWith(
+      'locale-flow: @nuxtjs/i18n detectBrowserLanguage is on, so two detectors pick the language. In after-hydration mode set i18n.detectBrowserLanguage to false and let locale-flow decide.',
+    )
+  })
+
+  it('warns when i18n has no detectBrowserLanguage (on by default) or i18n is missing', () => {
+    run({}, { dev: true, i18n: {} })
+    expect(kit.warn).toHaveBeenCalledTimes(1)
+    run({}, { dev: true })
+    expect(kit.warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays quiet with detectBrowserLanguage false, prefix mode or outside dev', () => {
+    run({}, { dev: true, i18n: { detectBrowserLanguage: false } })
+    run({ mode: 'prefix' }, { dev: true, i18n: { detectBrowserLanguage: { useCookie: true } } })
+    run({}, { dev: false, i18n: { detectBrowserLanguage: { useCookie: true } } })
+    expect(kit.warn).not.toHaveBeenCalled()
   })
 })
 

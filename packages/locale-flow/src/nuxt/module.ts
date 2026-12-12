@@ -1,4 +1,4 @@
-import { addImports, addPlugin, createResolver, defineNuxtModule } from '@nuxt/kit'
+import { addImports, addPlugin, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
 // Types only; @nuxt/schema comes with nuxt and is declared as an optional peer for strict installs.
 import type { NuxtModule } from '@nuxt/schema'
 import type { UseLocale } from 'locale-flow/vue'
@@ -19,12 +19,21 @@ declare module '#app' {
 export { alternateLinks, localeRedirectScript } from './links'
 export type { AlternateLink, AlternateLinksOptions, LocaleRedirectScriptOptions } from './links'
 
+const DETECTOR_WARNING =
+  'locale-flow: @nuxtjs/i18n detectBrowserLanguage is on, so two detectors pick the language. In after-hydration mode set i18n.detectBrowserLanguage to false and let locale-flow decide.'
+
 const nuxtModule: NuxtModule<ModuleOptions> = defineNuxtModule<ModuleOptions>({
   meta: { name: 'locale-flow', configKey: 'localeFlow' },
   defaults: { mode: 'after-hydration', storage: 'cookie', key: 'locale-flow' },
   setup(options, nuxt) {
     const publicConfig = (nuxt.options.runtimeConfig.public ||= {})
     publicConfig.localeFlow = { ...(publicConfig.localeFlow as object | undefined), ...options }
+
+    // @nuxtjs/i18n turns detectBrowserLanguage on by default, so undefined counts as on.
+    const i18n = (nuxt.options as { i18n?: { detectBrowserLanguage?: unknown } }).i18n
+    if (nuxt.options.dev && options.mode === 'after-hydration' && (i18n?.detectBrowserLanguage ?? true) !== false) {
+      useLogger('locale-flow').warn(DETECTOR_WARNING)
+    }
 
     const { resolve } = createResolver(import.meta.url)
     // Universal: on the server it only provides useLocale() from $i18n. Appended (and `dependsOn`

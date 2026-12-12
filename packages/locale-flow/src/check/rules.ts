@@ -129,14 +129,41 @@ function checkValueRules(ctx: Ctx, locale: string, file: string, key: string, va
   }
 }
 
-function checkPair(ctx: Ctx, locale: string, file: string, key: string, baseValue: unknown, value: unknown) {
+const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other']
+
+/**
+ * Placeholders of the other plural categories of `key` (`n.one` -> `n.other`, ...) in `flat`.
+ * Empty when `key` does not end in a CLDR category or has no sibling there.
+ */
+function pluralSiblings(flat: Map<string, Leaf>, key: string, chrome: boolean): Set<string>[] {
+  const dot = key.lastIndexOf('.')
+  if (dot < 0 || !PLURAL_CATEGORIES.includes(key.slice(dot + 1))) return []
+  const prefix = key.slice(0, dot + 1)
+  const out: Set<string>[] = []
+  for (const [k, v] of flat) {
+    if (k === key || !k.startsWith(prefix) || !PLURAL_CATEGORIES.includes(k.slice(prefix.length))) continue
+    const text = textOf(v, chrome)
+    if (text !== undefined) out.push(chrome ? chromePlaceholders(text, (v as Record<string, unknown>).placeholders) : webPlaceholders(text))
+  }
+  return out
+}
+
+/** A plural form may drop a placeholder that a sibling category of the same message keeps (CLDR `one` often omits the count). */
+function pluralFormLeavesOutCount(bflat: Map<string, Leaf>, flat: Map<string, Leaf>, key: string, chrome: boolean, bp: Set<string>, lp: Set<string>): boolean {
+  if ([...lp].some((x) => !bp.has(x))) return false
+  if (pluralSiblings(bflat, key, chrome).length === 0) return false
+  const siblings = pluralSiblings(flat, key, chrome)
+  return [...bp].filter((x) => !lp.has(x)).every((x) => siblings.some((s) => s.has(x)))
+}
+
+function checkPair(ctx: Ctx, locale: string, file: string, key: string, baseValue: unknown, value: unknown, bflat: Map<string, Leaf>, flat: Map<string, Leaf>) {
   const { options, chrome } = ctx
   const bt = textOf(baseValue, chrome)
   const t = textOf(value, chrome)
   if (bt === undefined || t === undefined) return
   const bp = chrome ? chromePlaceholders(bt, (baseValue as Record<string, unknown>).placeholders) : webPlaceholders(bt)
   const lp = chrome ? chromePlaceholders(t, (value as Record<string, unknown>).placeholders) : webPlaceholders(t)
-  if (!sameSet(bp, lp)) {
+  if (!sameSet(bp, lp) && !pluralFormLeavesOutCount(bflat, flat, key, chrome, bp, lp)) {
     add(ctx, 'error', 'placeholder-mismatch', locale, file, key,
       `placeholders differ: expected ${show(bp, chrome)}, got ${show(lp, chrome)}`)
   }
@@ -209,7 +236,7 @@ export function checkCatalogs(
       }
       for (const [key, value] of flat) {
         checkValueRules(ctx, locale, pf, key, value)
-        if (locale !== options.base && bflat.has(key)) checkPair(ctx, locale, pf, key, bflat.get(key), value)
+        if (locale !== options.base && bflat.has(key)) checkPair(ctx, locale, pf, key, bflat.get(key), value, bflat, flat)
       }
     }
   }

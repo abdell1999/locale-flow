@@ -172,3 +172,37 @@ describe('fix wave: check rules', () => {
     expect(pick(ps, 'placeholder-mismatch')).toEqual([['fr', 'a', 'messages.json']])
   })
 })
+
+describe('CLDR plural forms without the count', () => {
+  const en = { pathCount: { one: '{count} path', other: '{count} paths' } }
+
+  it('a form may leave out the count when a sibling category uses it', () => {
+    const cats = { en: { '': en }, ar: { '': { pathCount: { one: 'مسار واحد', other: '{count} مسارات' } } } }
+    expect(pick(checkCatalogs(cats, 'json', { base: 'en' }), 'placeholder-mismatch')).toEqual([])
+  })
+
+  it('still reports a placeholder the base does not have', () => {
+    const cats = { en: { '': en }, ar: { '': { pathCount: { one: '{count} {extra}', other: '{count} مسارات' } } } }
+    expect(pick(checkCatalogs(cats, 'json', { base: 'en' }), 'placeholder-mismatch')).toEqual([['ar', 'pathCount.one', 'ar.json']])
+  })
+
+  it('needs a sibling category in the base', () => {
+    const cats = { en: { '': { settings: { one: '{n} x' } } }, ar: { '': { settings: { one: 'x' } } } }
+    expect(pick(checkCatalogs(cats, 'json', { base: 'en' }), 'placeholder-mismatch')).toEqual([['ar', 'settings.one', 'ar.json']])
+  })
+
+  it('needs a sibling in the same locale that uses it', () => {
+    const cats = { en: { '': en }, ar: { '': { pathCount: { one: 'مسار', other: 'مسارات' } } } }
+    expect(pick(checkCatalogs(cats, 'json', { base: 'en' }), 'placeholder-mismatch').map((p) => p[1])).toEqual(['pathCount.one', 'pathCount.other'])
+  })
+
+  it('works for chrome _locales messages', () => {
+    const msg = (message: string) => ({ message })
+    const cats = {
+      en: { '': { 'n.one': msg('$1 path'), 'n.other': msg('$1 paths') } },
+      ar: { '': { 'n.one': msg('path'), 'n.other': msg('$1 paths') } },
+      fr: { '': { 'n.one': msg('$1 $2'), 'n.other': msg('$1 paths') } },
+    }
+    expect(pick(checkCatalogs(cats, 'chrome', { base: 'en' }), 'placeholder-mismatch')).toEqual([['fr', 'n.one', 'messages.json']])
+  })
+})

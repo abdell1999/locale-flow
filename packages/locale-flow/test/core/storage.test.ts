@@ -252,6 +252,17 @@ describe('extensionStorage', () => {
       expect(data).toEqual({ k: 'browser' })
       expect(removed).toEqual([])
     })
+    it('an external removal sends the store back to automatic', async () => {
+      const { api, data } = fakeApi()
+      data.k = 'es'
+      const storage = extensionStorage('k', 'local', api, { clearValue: 'browser' })
+      const store = createLocaleStore({ available: ['en', 'es'], systemValue: 'browser', storage })
+      await store.ready
+      expect(store.getState().preference).toBe('es')
+      await api.storage.local.remove('k')
+      expect(store.getState().preference).toBe('browser')
+      store.destroy()
+    })
     it('a store with systemValue removes the key for automatic and writes other languages', async () => {
       const { api, data } = fakeApi()
       const store = createLocaleStore({
@@ -263,8 +274,11 @@ describe('extensionStorage', () => {
       store.setLocale('es')
       await new Promise((r) => setTimeout(r, 0))
       expect(data).toEqual({ k: 'es' })
+      let notified = 0
+      store.subscribe(() => notified++)
       store.setLocale('browser')
       await new Promise((r) => setTimeout(r, 0))
+      expect(notified).toBe(1)
       expect(data).toEqual({})
       expect(store.getState().preference).toBe('browser')
       store.setLocale('en')

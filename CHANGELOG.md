@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 — 2026-12-12
+
+- Nuxt: in `after-hydration` mode, pages Nuxt did not render on the server (`ssr: false`, a route rule `ssr: false`, the SPA fallback; `payload.serverRendered` is `false`) get the saved or browser locale at `app:created`, before the app mounts. Nuxt waits for `$i18n.setLocale`, so the messages are loaded and the first paint is in that locale, without a flash of the default one. `<html lang dir>` is set then and follows later changes until the app writes its own value. `useLocale().preference` shows the saved choice from the first render. Server-rendered and prerendered pages are unchanged.
+- Nuxt: `definePageMeta({ localeFlow: { pinned: true } })` marks a page that sets its own locale. In `after-hydration` mode the module does not switch the locale there and does not save the page's locale as the user's choice. `useLocale().setLocale` still saves, without switching or navigating, and leaving the page applies the saved choice. `prefix` mode ignores the flag.
+- Nuxt: `setupLocaleFlow` from `locale-flow/nuxt/testing` reads the optional `payload` and `$router` of the fake app, and may call `hook('app:created', fn)`.
+
 ## 0.1.2 — 2026-12-12
 
 - `setLocale` returns a promise that resolves when the choice is saved, and never rejects. It does the same in the Vue, Nuxt, React and Angular adapters. If you wrote your own `UseLocale` or `LocaleService` whose `setLocale` returns `void`, TypeScript now asks for a `Promise<void>`. If your lint uses `no-floating-promises`, calls that do not `await` it may be reported. A concise arrow that returns `setLocale`'s result, for example React `useEffect(() => setLocale('es'), [])`, now returns a Promise; wrap the call in braces: `useEffect(() => { setLocale('es') }, [])`.

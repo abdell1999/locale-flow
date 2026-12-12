@@ -222,6 +222,8 @@ const { $localeFlow } = useNuxtApp()
 $localeFlow.setLocale('es')
 ```
 
+Inside your own `defineNuxtPlugin` setup, read it through `useNuxtApp().$localeFlow`, because the setup parameter types it as `unknown`.
+
 On the server `$localeFlow` is read-only: `locale` follows what `@nuxtjs/i18n` renders, `preference` is the system value and `setLocale` does nothing.
 
 In `after-hydration` mode, `@nuxtjs/i18n` has `detectBrowserLanguage` on unless you turn it off, and then two detectors pick the language. In dev the module logs a warning when it is on. Set `i18n: { detectBrowserLanguage: false }` and let locale-flow decide.
@@ -232,7 +234,7 @@ Until the app has mounted, `useLocale().preference` is the system value on both 
 
 **`prefix`** is for `prefix` and `prefix_except_default`. The URL decides the language. In this mode `useLocale().setLocale()` only saves the choice. A language switcher should navigate with `switchLocalePath` from `@nuxtjs/i18n`; the module then saves the locale of the route you land on.
 
-To test a component or store that reads `$localeFlow` or `useLocale()` without a Nuxt build, call `setupLocaleFlow` from `locale-flow/nuxt/testing`. It runs the plugin's logic on an object that looks like the Nuxt app and returns the same handle. Unlike the module, it does not load `@nuxt/kit` or `#app`.
+To test a component or store that reads `$localeFlow` or `useLocale()` without a Nuxt build, call `setupLocaleFlow` from `locale-flow/nuxt/testing`. It runs the plugin's logic on an object that looks like the Nuxt app and returns the same handle, but it does not set `nuxtApp.$localeFlow`: the test assigns it, as the example does. Unlike the module, it does not load `@nuxt/kit` or `#app`.
 
 ```ts
 import { createApp, ref } from 'vue'
@@ -243,13 +245,17 @@ const nuxtApp = {
   vueApp: createApp({}),
   hook: (_name: 'app:mounted', fn: () => unknown) => void hooks.push(fn),
   $i18n: { localeCodes: ['en', 'es'], locale: ref('en'), setLocale: async () => {} },
+  $localeFlow: undefined as unknown,
 }
 
 const handle = setupLocaleFlow(nuxtApp, { mode: 'after-hydration', storage: 'cookie' })
+nuxtApp.$localeFlow = handle // what the plugin's provide does
 handle?.setLocale('es')
 console.log(handle?.locale.value, handle?.preference.value)
 for (const fn of hooks) await fn() // what Nuxt does after the app has mounted
 ```
+
+If the code under test calls `useNuxtApp()`, mock it to return this `nuxtApp` object.
 
 `nuxtApp` needs `vueApp`, `hook` (the client path calls `hook('app:mounted', fn)`) and `$i18n` (`localeCodes`, `locale`, `setLocale`); `ssrContext` is optional. Without `$i18n` it warns and returns `undefined`. The third argument, `{ server: true }`, forces the server behaviour.
 

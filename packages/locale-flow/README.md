@@ -21,9 +21,10 @@ Frameworks are optional peer dependencies: `vue ^3.4`, `nuxt ^3 || ^4` (with `@n
 | `locale-flow/vue` | `createLocalePlugin`, `useLocale` |
 | `locale-flow/nuxt` | Nuxt module, for `nuxt.config` |
 | `locale-flow/nuxt/links` | `localeRedirectScript`, `alternateLinks`, for pages and components |
+| `locale-flow/nuxt/testing` | `setupLocaleFlow`, for tests of a Nuxt app |
 | `locale-flow/react` | `LocaleProvider`, `useLocale` |
 | `locale-flow/angular` | `provideLocaleFlow`, `injectLocale` |
-| `locale-flow/chrome` | `createExtensionLocale`, `registerLocaleRelay`, `formatMessage` |
+| `locale-flow/chrome` | `createExtensionLocale`, `registerLocaleRelay`, `loadMessages`, `loadMessagesBatch`, `formatMessage` |
 
 The `locale-flow` binary runs the checker from the command line.
 
@@ -75,7 +76,7 @@ await store.ready     // the saved value has been read; never rejects
 - `getState()` returns `{ locale, preference }`. `locale` is the entry of `available` in use. `preference` is the saved entry, or the system value.
 - A storage that answers synchronously (`localStorageStorage`, `cookieStorage`, `memoryStorage`, or your own `get()` that returns a plain value) is read while the store is created, so the first `getState()` already has the saved choice and nothing flips after the first paint. An async storage (`extensionStorage`, `fieldStorage`, a `get()` that returns a promise) is applied when `ready` resolves; until then the state comes from the browser languages.
 - `subscribe(listener)` returns an unsubscribe function. `onChange` receives the same states. If a listener calls `setLocale`, the newer state reaches every listener and the older one is not delivered again, so everyone ends on the latest state.
-- `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError`. If it runs before `ready` resolves, the user's choice wins over the late storage read.
+- `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError`. If it runs before `ready` resolves, the user's choice wins over the late storage read. With an async storage, the store ignores the echo of its own writes that are still in flight, so the last `setLocale` wins even when the storage reports the older value late.
 - `available` is a frozen copy of the list you passed; changing your array later has no effect. `systemValue` is the value meaning "follow the browser" (`'system'` unless you set another), handy for the "Automatic" entry of a picker. `localeOptions(available)` gives `{ code, name }[]` for a language picker, each language named in its own language (`names` overrides a name).
 - `documentLang` (on by default) sets `<html lang>` and `dir` (`rtl` for `ar`, `he`, `fa`, `ur`). Pass `false` to leave the document alone.
 - `destroy()` stops watching the storage.
@@ -89,8 +90,8 @@ If the storage throws or rejects (Safari private mode, cookies disabled), the st
 | `localStorageStorage(key)` | Follows changes from other tabs |
 | `cookieStorage(name, { maxAge, path, sameSite })` | One year, `Path=/`, `SameSite=Lax` by default |
 | `memoryStorage(initial?)` | Default when you pass none; handy in tests |
-| `extensionStorage(key, 'local' \| 'sync')` | `chrome.storage` or `browser.storage`; follows changes |
-| `fieldStorage(storage, field)` | One string field of an object storage |
+| `extensionStorage(key, 'local' \| 'sync', api?)` | `chrome.storage` or `browser.storage`; follows changes |
+| `fieldStorage(storage, field, { defaults })` | One string field of an object storage |
 | your own | Any `{ get, set, watch? }`, sync or async |
 
 ### Keeping an existing key and `'auto'`
@@ -114,6 +115,12 @@ const store = createLocaleStore({
 })
 ```
 
+If the settings object may not exist yet, pass `defaults`. The first save then writes a copy of them together with the field. An object that already exists is never filled in with defaults, and reading and watching are not affected.
+
+```ts
+fieldStorage(json, 'lang', { defaults: { theme: 'dark' } })
+```
+
 ## Checking translation files
 
 Three layouts are supported. The format is detected from the folder, or set with `format`.
@@ -129,6 +136,7 @@ The rules:
 - Errors: `missing-key`, `extra-key` (unless `allowExtraKeys`), `empty`, `placeholder-mismatch` (`{name}`, or `$1` and `$NAME$` in Chrome files), `unreadable-file` (invalid JSON), `missing-base`, `missing-default-locale` (Chrome).
 - Placeholders are compared as sets: named `{name}` and list `{0}` in JSON files; `$1` to `$9` and `$NAME$` in Chrome files (`$1$UNIT$` is `$1` followed by `$UNIT$`).
 - Options that add errors: `plurals` (the number of `|` forms must match the base, except single-form languages) gives `plural-count`; `vueSyntax` reports an unescaped `{`, `}`, `@` or `|` for vue-i18n. Linked messages (`@:key`, `@.lower:key`, `@:(key)`) are valid and not reported. `|` is only reported when `plurals` is off.
+- Plural forms written as separate keys (`items.one`, `items.other`, and so on) may leave out a placeholder, usually the count in `one`, when another form of the same message in that locale still has it. Without a form that has it, the missing placeholder is an error.
 - Single-form languages default to `zh`, `ja`, `ko`, `vi`, `th`, `id` and `ms`. Pass `plurals: { singleForm: ['zh', 'ja'] }` to use your own list.
 - Warnings: `untranslated` (same text as the base, `ignore` skips listed texts), `unknown-chrome-locale`.
 
@@ -207,11 +215,32 @@ export default defineNuxtConfig({
 
 It adds an auto-imported `useLocale()` with the same shape as the Vue one. Other options: `fallback`, `systemValue`, `aliases`, `cookie`.
 
+The same handle is on the Nuxt app as `$localeFlow`, for code that has no composable context, such as a Pinia store:
+
+```ts
+const { $localeFlow } = useNuxtApp()
+$localeFlow.setLocale('es')
+```
+
+On the server `$localeFlow` is read-only: `locale` follows what `@nuxtjs/i18n` renders, `preference` is the system value and `setLocale` does nothing.
+
+In `after-hydration` mode, `@nuxtjs/i18n` has `detectBrowserLanguage` on unless you turn it off, and then two detectors pick the language. In dev the module logs a warning when it is on. Set `i18n: { detectBrowserLanguage: false }` and let locale-flow decide.
+
 Until the app has mounted, `useLocale().preference` is the system value on both the server and the client, so a settings control rendered from it hydrates without a mismatch. After mounting it shows the saved choice.
 
 **`after-hydration`** (default) is for `no_prefix` sites that are prerendered or rendered in one language. The HTML is built in that language. Once the app has mounted, the module reads the saved choice or the browser languages and calls `$i18n.setLocale`, so hydration still matches the HTML.
 
 **`prefix`** is for `prefix` and `prefix_except_default`. The URL decides the language. In this mode `useLocale().setLocale()` only saves the choice. A language switcher should navigate with `switchLocalePath` from `@nuxtjs/i18n`; the module then saves the locale of the route you land on.
+
+To test a component or store that reads `$localeFlow` or `useLocale()` without a Nuxt build, call `setupLocaleFlow` from `locale-flow/nuxt/testing`. It runs the plugin's logic on an object that looks like the Nuxt app and returns the same handle. Unlike the module, it does not load `@nuxt/kit` or `#app`.
+
+```ts
+import { setupLocaleFlow } from 'locale-flow/nuxt/testing'
+
+const handle = setupLocaleFlow(nuxtApp, { mode: 'after-hydration', storage: 'cookie' })
+```
+
+`nuxtApp` needs `vueApp` and `$i18n` (`localeCodes`, `locale`, `setLocale`). Without `$i18n` it warns and returns `undefined`. The third argument, `{ server: true }`, forces the server behaviour.
 
 For a prefixed site, the root page can send returning visitors to their language. Put `localeRedirectScript` in the head of `/`. In pages and components, import the helpers from `locale-flow/nuxt/links`: `locale-flow/nuxt` is the module itself and loads `@nuxt/kit`, which only runs in Node.
 
@@ -331,7 +360,10 @@ i18n.subscribe(() => render())       // after the messages of a new locale have 
 i18n.store.setLocale('es')
 ```
 
+- With WXT or another wrapper, pass its API object as `api` (`createExtensionLocale({ api: browser, ... })`) instead of relying on the `browser` and `chrome` globals. The same `api` argument exists on `extensionStorage(key, area, api)`, `extensionPreferences(api)`, `loadMessages` and `loadMessagesBatch` (as an option) and `registerLocaleRelay({ api })`.
 - While the preference is the system value, `t()` is `chrome.i18n.getMessage`. After the user chooses a language, `t()` loads that locale's `_locales/<locale>/messages.json`. It looks in the chosen locale, then in `defaultLocale`, then in `chrome.i18n`, and finally returns the key. It never throws.
+- If the messages of a locale cannot be loaded (a missing file, invalid JSON, no reply from the background), the locale falls back as above and `onError` is called once with `{ locale, context, error }` (type `LocaleLoadError`). Errors thrown by the hook are ignored.
+- On extension pages the last resolved locale is kept in `localStorage` under `locale-flow:last-locale` and used as the first guess for `<html lang dir>` while the extension storage is read, so the page does not flash the browser's language. The stored choice always wins once it is read. Pass `rememberLocale: false` to turn this off. Content scripts never touch the document.
 - Locale names such as `pt-BR` map to the `pt_BR` folder.
 - Placeholders, `$1` to `$9` and `$` follow chrome.i18n, checked against Chrome 159: a run of `$` loses one (`$$` → `$`), a missing substitution is empty, and a lone `$` is dropped with the character after it. Chrome refuses to load an extension with an unknown `$NAME$` or with `$1$UNIT$`; `t()` leaves an unknown `$NAME$` as written and reads `$1$UNIT$` as `$1` followed by `$UNIT$`. Chrome returns nothing for more than 9 substitutions; `t()` ignores the extra ones. `formatMessage(entry, substitutions)` exposes that formatting.
 - Content scripts get the messages from the background. Create the store with `context: 'content'` and register the relay once in the background script:
@@ -348,7 +380,7 @@ import { createExtensionLocale } from 'locale-flow/chrome'
 const i18n = createExtensionLocale({ available: ['en', 'es'], context: 'content', storage: extensionStorage('locale', 'sync') })
 ```
 
-With `context: 'content'` the store never touches the page's document. The relay answers with `{ type: 'locale-flow:messages:reply', messages }`, and the content script ignores any other reply, so other `onMessage` listeners in your background cannot feed it a wrong object. If no reply arrives within `relayTimeout` ms (4000 by default), the content script uses `chrome.i18n` and `ready` still resolves.
+With `context: 'content'` the store never touches the page's document. The relay keeps each loaded folder in memory and answers one request for several locales at once (`locale-flow:messages-batch`); a content script that talks to an older relay from 0.1.0 asks once per locale instead, so extensions with mixed versions keep working. A failed load is not cached, and the relay's reply carries the error text for the content script's `onError`. For a single locale the relay answers with `{ type: 'locale-flow:messages:reply', messages }`, and the content script ignores any other reply, so other `onMessage` listeners in your background cannot feed it a wrong object. If no reply arrives within `relayTimeout` ms (4000 by default), the content script uses `chrome.i18n` and `ready` still resolves.
 
 ## Development
 

@@ -1,6 +1,6 @@
 {
   "name": "locale-flow",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Framework-free i18n core: pick, persist and apply the user's language, with adapters for Vue, Nuxt, React, Angular and browser extensions.",
   "license": "MIT",
   "author": "Abdellah (abdell1999)",

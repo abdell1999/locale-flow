@@ -40,8 +40,13 @@ describe('expectLocales', () => {
     expect(warn2.mock.calls[0][0]).toContain('es/es.json ok: ')
   })
 
-  it('passes ignoreLocales and bracePlaceholders to the checker', async () => {
+  it('passes ignoreLocales to the checker', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(expectLocales({ dir: fx('json'), base: 'en', plurals: true, ignoreLocales: ['es', 'zh'] })).resolves.toBeUndefined()
+  })
+
+  it('passes bracePlaceholders to the checker', async () => {
+    await expect(expectLocales({ dir: fx('chrome-brace'), base: 'en' })).resolves.toBeUndefined()
+    await expect(expectLocales({ dir: fx('chrome-brace'), base: 'en', bracePlaceholders: true })).rejects.toThrow(/zh_CN\/messages\.json scale: placeholders differ.*\(placeholder-mismatch\)/)
   })
 })

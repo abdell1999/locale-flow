@@ -245,8 +245,34 @@ describe('bracePlaceholders', () => {
     expect(checkCatalogs(chrome('{x} by {y}', '{y} por {x}'), 'chrome', { base: 'en', bracePlaceholders: true })).toEqual([])
     expect(checkCatalogs(chrome('{x}', 'nada'), 'chrome', { base: 'en' })).toEqual([])
   })
+  it('reports a token the translation adds when the base has none', () => {
+    const ps = checkCatalogs(chrome('Scale', 'Escala {x}'), 'chrome', { base: 'en', bracePlaceholders: true })
+    expect(ps).toHaveLength(1)
+    expect(ps[0]).toMatchObject({ code: 'placeholder-mismatch', severity: 'error', locale: 'es', message: 'placeholders differ: expected {}, got {x}' })
+  })
+  it('does not apply the plural-form allowance (a missing token is always reported)', () => {
+    const cats = {
+      en: { '': { 'n.one': { message: 'One' }, 'n.other': { message: '{count} items' } } },
+      es: { '': { 'n.one': { message: 'Uno' }, 'n.other': { message: '{count} cosas' } } },
+    }
+    expect(checkCatalogs(cats, 'chrome', { base: 'en', bracePlaceholders: true })).toEqual([])
+    const bad = {
+      en: { '': { 'n.one': { message: '{count} item' }, 'n.other': { message: '{count} items' } } },
+      es: { '': { 'n.one': { message: 'Uno' }, 'n.other': { message: '{count} cosas' } } },
+    }
+    expect(checkCatalogs(bad, 'chrome', { base: 'en', bracePlaceholders: true })).toHaveLength(1)
+  })
   it('does nothing for json and namespaced formats', () => {
     const cats = { en: { '': { a: '{x}' } }, es: { '': { a: '{x}' } } }
     expect(checkCatalogs(cats, 'json', { base: 'en', bracePlaceholders: true })).toEqual([])
+  })
+})
+
+describe('ignoreLocales with a real Chrome folder', () => {
+  it('matches a zh_CN folder with the tag zh-CN', async () => {
+    const opts = { dir: fx('chrome-brace'), base: 'en', bracePlaceholders: true }
+    expect((await checkLocales(opts)).problems.some((p) => p.locale === 'zh_CN')).toBe(true)
+    const r = await checkLocales({ ...opts, ignoreLocales: ['zh-CN'] })
+    expect(r.problems).toEqual([])
   })
 })

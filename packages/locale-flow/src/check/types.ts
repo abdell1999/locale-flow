@@ -22,7 +22,7 @@ export interface CheckOptions {
   defaultLocale?: string
   /** Locales to skip entirely, as tags (`zh-CN`) or Chrome folder names (`zh_CN`). Entries naming `base` or `defaultLocale` are ignored. */
   ignoreLocales?: string[]
-  /** Chrome format only: also compare the `{name}` tokens of each message against the base. Other formats ignore it. */
+  /** Chrome format only: also compare the `{name}` tokens of each message against the base. Other formats ignore it. Unlike the default comparison it does not apply the plural-form allowance. */
   bracePlaceholders?: boolean
 }
 

@@ -56,4 +56,21 @@ describe('locale-flow check', () => {
     expect(r.code).toBe(0)
     expect(r.stdout).toContain('0 errors')
   })
+
+  it('needs every repeated --ignore-locale: one ignored locale still fails', async () => {
+    const one = await run('check', fx('json'), '--base', 'en', '--plurals', '--ignore-locale', 'es')
+    expect(one.code).toBe(1)
+    expect(one.stdout).toMatch(/^zh$/m)
+    expect(one.stdout).not.toMatch(/^es$/m)
+    const both = await run('check', fx('json'), '--base', 'en', '--plurals', '--ignore-locale', 'es', '--ignore-locale', 'zh')
+    expect(both.code).toBe(0)
+  })
+
+  it('--brace-placeholders fails a chrome mismatch that passes without it', async () => {
+    const off = await run('check', fx('chrome-brace'), '--base', 'en')
+    expect(off.code).toBe(0)
+    const on = await run('check', fx('chrome-brace'), '--base', 'en', '--brace-placeholders')
+    expect(on.code).toBe(1)
+    expect(on.stdout).toContain('placeholders differ')
+  })
 })

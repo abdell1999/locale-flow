@@ -149,7 +149,7 @@ The rules:
 - Plural forms written as separate keys (`items.one`, `items.other`, and so on) may leave out a placeholder, usually the count in `one`, when another form of the same message in that locale still has it, the base has such sibling forms too, and the translation adds no placeholder the base lacks. Otherwise the placeholder mismatch is an error.
 - Single-form languages default to `zh`, `ja`, `ko`, `vi`, `th`, `id` and `ms`. Pass `plurals: { singleForm: ['zh', 'ja'] }` to use your own list.
 - `ignoreLocales: ['zh']` skips those locales completely (no problems, not even unreadable files). Each entry is a tag or a Chrome folder name (`zh-CN` and `zh_CN` match the same folder, case does not matter). An entry that names `base` or `defaultLocale` is ignored, so the base is never skipped.
-- `bracePlaceholders: true` (Chrome format only) also compares the `{name}` tokens in each message with the base and reports `placeholder-mismatch`, for extensions that interpolate `{x}` themselves. Order does not matter. It has no effect on `json` and `namespaced`, which always compare `{name}`.
+- `bracePlaceholders: true` (Chrome format only) also compares the `{name}` tokens in each message with the base and reports `placeholder-mismatch`, for extensions that interpolate `{x}` themselves. Order does not matter. It does not apply the plural-form allowance, so a token the base has must be in every message. It has no effect on `json` and `namespaced`, which always compare `{name}`.
 - Warnings: `untranslated` (same text as the base, `ignore` skips listed texts), `unknown-chrome-locale`.
 
 ### In a test

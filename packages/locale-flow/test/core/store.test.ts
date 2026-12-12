@@ -263,6 +263,43 @@ describe('createLocaleStore documentLang', () => {
     await store.ready
   })
 
+  it('async storage: <html> is untouched until the read settles, then has the saved locale', async () => {
+    document.documentElement.setAttribute('lang', 'fr')
+    const { storage } = delayedStorage('en', 10)
+    const store = createLocaleStore({ available: ['en', 'ar'], preferences: () => ['ar'], storage })
+    expect(store.getState().locale).toBe('ar')
+    expect(document.documentElement.getAttribute('lang')).toBe('fr')
+    await store.ready
+    expect(document.documentElement.getAttribute('lang')).toBe('en')
+    expect(document.documentElement.getAttribute('dir')).toBe('ltr')
+  })
+
+  it('async storage with nothing saved: <html> gets the computed locale after ready', async () => {
+    const { storage } = delayedStorage(null, 10)
+    const store = createLocaleStore({ available: ['en', 'ar'], preferences: () => ['ar'], storage })
+    expect(document.documentElement.hasAttribute('lang')).toBe(false)
+    await store.ready
+    expect(document.documentElement.getAttribute('lang')).toBe('ar')
+  })
+
+  it('async storage whose read rejects: <html> gets the computed locale', async () => {
+    const storage: LocaleStorage<string> = { get: () => Promise.reject(new Error('boom')), set: vi.fn() }
+    const store = createLocaleStore({ available: ['en', 'ar'], preferences: () => ['ar'], storage })
+    expect(document.documentElement.hasAttribute('lang')).toBe(false)
+    await store.ready
+    expect(document.documentElement.getAttribute('lang')).toBe('ar')
+  })
+
+  it('async storage: setLocale before the read settles still applies the document', async () => {
+    const { storage } = delayedStorage('en', 10)
+    const store = createLocaleStore({ available: ['en', 'ar'], preferences: () => ['en'], storage })
+    expect(document.documentElement.hasAttribute('lang')).toBe(false)
+    void store.setLocale('ar')
+    expect(document.documentElement.getAttribute('lang')).toBe('ar')
+    await store.ready
+    expect(document.documentElement.getAttribute('lang')).toBe('ar')
+  })
+
   it('documentLang: false leaves <html> untouched', async () => {
     const store = createLocaleStore({ available: ['en', 'ar'], documentLang: false, preferences: () => ['ar'], storage: memoryStorage() })
     store.setLocale('en')

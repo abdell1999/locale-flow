@@ -696,7 +696,7 @@ describe('remembered locale for <html lang>', () => {
     stubBrowser()
     localStorage.setItem(KEY, 'de')
     const a = createExtensionLocale({ available: ['en', 'es'], storage: lateStorage('es') })
-    expect(document.documentElement.lang).toBe('en')
+    expect(document.documentElement.lang).toBe('xx') // the browser locale is not applied before the read
     await a.ready
     local.getItem.mockImplementation(() => {
       throw new Error('denied')
@@ -706,7 +706,7 @@ describe('remembered locale for <html lang>', () => {
     })
     document.documentElement.lang = 'xx'
     const b = createExtensionLocale({ available: ['en', 'es'], storage: lateStorage('es') })
-    expect(document.documentElement.lang).toBe('en')
+    expect(document.documentElement.lang).toBe('xx')
     await expect(b.ready).resolves.toBeUndefined()
     expect(document.documentElement.lang).toBe('es')
   })
@@ -715,7 +715,7 @@ describe('remembered locale for <html lang>', () => {
     stubBrowser()
     localStorage.setItem(KEY, 'ar')
     const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('es'), rememberLocale: false })
-    expect(document.documentElement.lang).toBe('en')
+    expect(document.documentElement.lang).toBe('xx')
     await loc.ready
     expect(localStorage.getItem(KEY)).toBe('ar')
   })

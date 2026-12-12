@@ -108,7 +108,8 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   }
 
   let state = compute(findAvailable(initialSaved))
-  applyDoc(state.locale)
+  // With an async read the saved locale is not known yet: leave the document alone until it settles.
+  if (pendingRead === undefined) applyDoc(state.locale)
 
   const notify = () => {
     // Same frozen object getState() returns (stable identity for useSyncExternalStore).
@@ -183,7 +184,11 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
         // ignore: unreadable storage means no saved choice
       },
     )
-    .then(() => state)
+    .then(() => {
+      // The read settled (or failed): the document must match the state, whatever applySaved found.
+      if (pendingRead !== undefined && !destroyed) applyDoc(state.locale)
+      return state
+    })
 
   return {
     available,

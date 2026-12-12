@@ -349,3 +349,92 @@ describe('fix wave: chrome', () => {
     expect(messages?.title.message).toBe('Titel')
   })
 })
+
+describe('onError', () => {
+  it('page: a 404 reports once with locale, context and the status', async () => {
+    stubBrowser()
+    const onError = vi.fn()
+    expect(await loadMessages('de', 'page', { onError })).toBeNull()
+    expect(onError).toHaveBeenCalledTimes(1)
+    const info = onError.mock.calls[0][0]
+    expect(info).toMatchObject({ locale: 'de', context: 'page' })
+    expect(info.error.message).toContain('404')
+  })
+
+  it('page: the fr example from the spec, through createExtensionLocale', async () => {
+    stubBrowser()
+    fetchMock.mockImplementation(async () => new Response('nope', { status: 404 }))
+    const onError = vi.fn()
+    const loc = createExtensionLocale({ available: ['en', 'fr'], storage: memoryStorage('fr'), onError })
+    await loc.ready
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ locale: 'fr', context: 'page' }))
+    expect(onError.mock.calls.find((c) => c[0].locale === 'fr')![0].error.message).toContain('404')
+  })
+
+  it('content: the error text in the relay reply reaches onError', async () => {
+    const { listeners } = stubBrowser()
+    listeners.add((_m: unknown, _s: unknown, send: (r: unknown) => void) => {
+      send({ type: 'locale-flow:messages:reply', messages: null, error: 'HTTP 404' })
+      return true
+    })
+    const onError = vi.fn()
+    expect(await loadMessages('es', 'content', { onError })).toBeNull()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toMatchObject({ locale: 'es', context: 'content' })
+    expect(onError.mock.calls[0][0].error.message).toBe('HTTP 404')
+  })
+
+  it('content: a silent relay reports relay timeout', async () => {
+    const { listeners } = stubBrowser()
+    listeners.add(() => true)
+    const onError = vi.fn()
+    expect(await loadMessages('es', 'content', { timeout: 10, onError })).toBeNull()
+    expect(onError.mock.calls[0][0].error.message).toBe('relay timeout')
+  })
+
+  it('without onError nothing is logged, and a throwing onError does not break the load', async () => {
+    stubBrowser()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await loadMessages('de', 'page')).toBeNull()
+    expect(await loadMessages('es', 'page', { onError: () => { throw new Error('boom') } })).toEqual(files.es)
+    expect(await loadMessages('de', 'page', { onError: () => { throw new Error('boom') } })).toBeNull()
+    expect(log).not.toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('the relay puts the failure text in its reply and leaves error out on success', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'de' })).toEqual({
+      type: 'locale-flow:messages:reply',
+      messages: null,
+      error: 'HTTP 404',
+    })
+    fetchMock.mockImplementation(async () => {
+      throw new TypeError('network down')
+    })
+    const reply = await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'es' })
+    expect(reply.error).toBe('TypeError: network down')
+    off()
+    stubBrowser()
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(files.es), { status: 200 }))
+    const off2 = registerLocaleRelay()
+    const ok = await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'es' })
+    expect('error' in ok).toBe(false)
+    off2()
+  })
+
+  it('registerLocaleRelay({ api }) without globals uses that api for listener and URLs', async () => {
+    delete g.browser
+    delete g.chrome
+    let listener: any
+    const getURL = vi.fn((p: string) => `chrome-extension://abc/${p}`)
+    const fakeApi = { runtime: { getURL, onMessage: { addListener: (l: any) => (listener = l), removeListener: vi.fn() } } }
+    registerLocaleRelay({ api: fakeApi })
+    expect(listener).toBeTypeOf('function')
+    const reply = await listener({ type: 'locale-flow:messages', locale: 'es' }, {})
+    expect(reply).toEqual({ type: 'locale-flow:messages:reply', messages: files.es })
+    expect(getURL).toHaveBeenCalledWith('_locales/es/messages.json')
+  })
+})

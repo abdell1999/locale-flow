@@ -58,62 +58,101 @@ export function formatMessage(entry: ChromeMessage, substitutions?: Substitution
   })
 }
 
+/** Why a message load failed: which locale, in which context, and the error (an `Error` or whatever was thrown). */
+export interface LocaleLoadError {
+  locale: string
+  context: 'page' | 'content'
+  error: unknown
+}
+
 export interface LoadMessagesOptions {
   /** Extension API object (e.g. WXT's `browser`). Default: the `browser`/`chrome` global. */
   api?: unknown
   /** `content` only: give up on the relay after this many ms and return null. Default 4000. */
   timeout?: number
+  /** Called once per failed load (it still resolves to null). Errors thrown by the hook are ignored. */
+  onError?: (info: LocaleLoadError) => void
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), ms)
+/** A `fetch` answer that was not ok; its text is `HTTP <status>`. */
+class HttpStatusError extends Error {}
+
+/** Error text sent in the relay reply: `HTTP <status>` for a failed fetch, `String(err)` otherwise. */
+function errorText(err: unknown): string {
+  return err instanceof HttpStatusError ? err.message : String(err)
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('relay timeout')), ms)
     promise.then(
       (value) => {
         clearTimeout(timer)
         resolve(value)
       },
-      () => {
+      (err) => {
         clearTimeout(timer)
-        resolve(null)
+        reject(err)
       },
     )
   })
 }
 
-/**
- * `messages.json` of a locale folder. `page` fetches it from the extension; `content` asks the
- * background (see `registerLocaleRelay`) and accepts only the relay's reply. Null on any failure
- * or when the relay does not answer in time.
- */
-export async function loadMessages(
+/** Load without reporting: the messages, or null plus the reason (null for an invalid locale). */
+async function loadMessagesResult(
   locale: string,
   context: 'page' | 'content',
-  options: LoadMessagesOptions = {},
-): Promise<ChromeMessages | null> {
+  options: Pick<LoadMessagesOptions, 'api' | 'timeout'>,
+): Promise<{ messages: ChromeMessages | null; error?: unknown }> {
   const folder = folderName(locale)
-  if (!folder) return null
+  if (!folder) return { messages: null }
   try {
     const api = extensionApi(options.api)
     let data: unknown
     if (context === 'content') {
       const timeout = typeof options.timeout === 'number' && options.timeout >= 0 ? options.timeout : DEFAULT_RELAY_TIMEOUT
       const reply = await withTimeout(Promise.resolve(api.runtime.sendMessage({ type: MESSAGE_TYPE, locale: folder })), timeout)
-      data = isObject(reply) && reply.type === REPLY_TYPE ? reply.messages : null
+      if (isObject(reply) && reply.type === REPLY_TYPE) {
+        if (typeof reply.error === 'string' && reply.error) return { messages: null, error: new Error(reply.error) }
+        data = reply.messages
+      } else {
+        data = null
+      }
     } else {
       const res = await fetch(api.runtime.getURL(`_locales/${folder}/messages.json`))
-      if (!res.ok) return null
+      if (!res.ok) return { messages: null, error: new HttpStatusError(`HTTP ${res.status}`) }
       data = await res.json()
     }
-    return isObject(data) ? (data as ChromeMessages) : null
-  } catch {
-    return null
+    return { messages: isObject(data) ? (data as ChromeMessages) : null }
+  } catch (error) {
+    return { messages: null, error }
   }
 }
 
 /**
+ * `messages.json` of a locale folder. `page` fetches it from the extension; `content` asks the
+ * background (see `registerLocaleRelay`) and accepts only the relay's reply. Null on any failure
+ * or when the relay does not answer in time; `onError` says why.
+ */
+export async function loadMessages(
+  locale: string,
+  context: 'page' | 'content',
+  options: LoadMessagesOptions = {},
+): Promise<ChromeMessages | null> {
+  const { messages, error } = await loadMessagesResult(locale, context, options)
+  if (error !== undefined && typeof options.onError === 'function') {
+    try {
+      options.onError({ locale, context, error })
+    } catch {
+      // ignore: a failing hook must not break the load
+    }
+  }
+  return messages
+}
+
+/**
  * In the background: answer content scripts' `locale-flow:messages` requests with
- * `{ type: 'locale-flow:messages:reply', messages }`. Returns the unregister function.
+ * `{ type: 'locale-flow:messages:reply', messages, error? }` (`error` is the failure text). Returns the unregister function.
  */
 export function registerLocaleRelay(options: { api?: unknown } = {}): () => void {
   let onMessage: any
@@ -126,10 +165,13 @@ export function registerLocaleRelay(options: { api?: unknown } = {}): () => void
   const listener = (message: unknown, _sender: unknown, sendResponse?: (response: unknown) => void) => {
     if (!isObject(message) || message.type !== MESSAGE_TYPE) return undefined
     const folder = folderName(message.locale)
-    const result = (folder ? loadMessages(folder, 'page', { api: options?.api }) : Promise.resolve(null)).then((messages) => ({
-      type: REPLY_TYPE,
-      messages,
-    }))
+    const result = (folder ? loadMessagesResult(folder, 'page', { api: options?.api }) : Promise.resolve({ messages: null })).then(
+      (loaded) => ({
+        type: REPLY_TYPE,
+        messages: loaded.messages,
+        ...('error' in loaded && loaded.error !== undefined ? { error: errorText(loaded.error) } : {}),
+      }),
+    )
     if (typeof sendResponse === 'function') {
       result.then((data) => {
         try {
@@ -159,6 +201,8 @@ export function registerLocaleRelay(options: { api?: unknown } = {}): () => void
 export interface ExtensionLocaleOptions extends Omit<LocaleStoreOptions, 'preferences' | 'documentLang'> {
   /** Extension API object (e.g. WXT's `browser`). Default: the `browser`/`chrome` global. */
   api?: unknown
+  /** Called when a locale's messages fail to load (the locale then falls back). Never throws into the app. */
+  onError?: (info: LocaleLoadError) => void
   /** Manifest `default_locale`. Default `'en'`. */
   defaultLocale?: string
   /** Default `'page'`. `'content'` never touches the document and loads messages through the background relay. */
@@ -188,7 +232,7 @@ function toCatalog(messages: ChromeMessages | null): Catalog | null {
 }
 
 export function createExtensionLocale(options: ExtensionLocaleOptions): ExtensionLocale {
-  const { api, defaultLocale: defaultOption, context: contextOption, relayTimeout, ...storeOptions } = options
+  const { api, onError, defaultLocale: defaultOption, context: contextOption, relayTimeout, ...storeOptions } = options
   const context = contextOption === 'content' ? 'content' : 'page'
   const defaultLocale = typeof defaultOption === 'string' && defaultOption ? defaultOption : 'en'
   const systemValue = typeof options.systemValue === 'string' ? options.systemValue : 'system'
@@ -213,7 +257,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
   const load = (locale: string): Promise<Catalog | null> => {
     let promise = cache.get(locale)
     if (!promise) {
-      promise = loadMessages(locale, context, { timeout: relayTimeout, api }).then(toCatalog, () => null)
+      promise = loadMessages(locale, context, { timeout: relayTimeout, api, onError }).then(toCatalog, () => null)
       cache.set(locale, promise)
       // Do not keep failures: the file or the relay may be there next time.
       promise.then((catalog) => {

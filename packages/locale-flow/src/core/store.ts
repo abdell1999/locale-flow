@@ -133,8 +133,28 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   // Set once the user (or another tab) has chosen; a late initial read must not override it.
   let overridden = false
   let destroyed = false
-  // Set while the store writes to the storage, so a synchronous echo through `watch` is ignored.
+  // Writes of the store still in flight (sync, or async until `set` settles). While any is,
+  // `watch` reports are the store's own echo and are ignored: the last `setLocale` wins.
   let writing = 0
+
+  /** Write `value` and count it as in flight until `set` returns, resolves or rejects. */
+  const write = (value: string) => {
+    writing++
+    let result: unknown
+    try {
+      result = storage.set(value)
+    } catch {
+      // ignore: the state still changes for this session
+    }
+    if (result && typeof (result as PromiseLike<void>).then === 'function') {
+      const done = () => {
+        writing--
+      }
+      Promise.resolve(result as PromiseLike<void>).then(done, done)
+    } else {
+      writing--
+    }
+  }
 
   let unwatch: (() => void) | undefined
   try {
@@ -168,17 +188,7 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
       else stored = findAvailable(value)
       if (stored === undefined) throw new RangeError(`[locale-flow] Unknown locale: ${String(value)}`)
       overridden = true
-      writing++
-      try {
-        const result = storage.set(stored)
-        if (result && typeof (result as Promise<void>).then === 'function') {
-          ;(result as Promise<void>).then(undefined, () => {})
-        }
-      } catch {
-        // ignore: the state still changes for this session
-      } finally {
-        writing--
-      }
+      write(stored)
       applySaved(stored)
     },
     subscribe(listener) {

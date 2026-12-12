@@ -370,3 +370,98 @@ describe('fix wave: core store', () => {
     expect(createLocaleStore({ ...base, systemValue: 'auto', storage: memoryStorage() }).systemValue).toBe('auto')
   })
 })
+
+/**
+ * Storage shaped like chrome.storage / WXT storage items: `set` is async and
+ * `watch` reports the written value when that write lands, not during `set`.
+ * Each write stays pending until the test calls `land(value)` or `fail(value)`.
+ */
+function asyncEchoStorage() {
+  let value: string | null = null
+  const watchers = new Set<(v: string | null) => void>()
+  const pending = new Map<string, { resolve: () => void; reject: (e: unknown) => void }>()
+  const emit = (v: string | null) => {
+    for (const w of watchers) w(v)
+  }
+  const storage: LocaleStorage<string> = {
+    get: () => value,
+    set: (v) =>
+      new Promise<void>((resolve, reject) => {
+        pending.set(v, { resolve, reject })
+      }),
+    watch: (l) => {
+      watchers.add(l)
+      return () => watchers.delete(l)
+    },
+  }
+  return {
+    storage,
+    /** The write of `v` lands: the value changes, `watch` fires, then `set` resolves. */
+    async land(v: string) {
+      value = v
+      emit(v)
+      pending.get(v)?.resolve()
+      pending.delete(v)
+      await wait(0)
+    },
+    async fail(v: string) {
+      pending.get(v)?.reject(new Error('quota'))
+      pending.delete(v)
+      await wait(0)
+    },
+    /** A change made by another context (tab, popup, background). */
+    external(v: string | null) {
+      value = v
+      emit(v)
+    },
+  }
+}
+
+describe('createLocaleStore with an async storage echo', () => {
+  const opts = { available: ['en', 'es', 'fr'], documentLang: false as const, preferences: () => ['en'] }
+
+  it('two quick setLocale calls end on the last one; the listener never goes back', async () => {
+    const fake = asyncEchoStorage()
+    const store = createLocaleStore({ ...opts, storage: fake.storage })
+    const seen: string[] = []
+    store.subscribe((s) => seen.push(s.locale))
+    store.setLocale('es')
+    store.setLocale('fr')
+    await fake.land('es')
+    await fake.land('fr')
+    expect(store.getState().locale).toBe('fr')
+    expect(seen).toEqual(['es', 'fr'])
+  })
+
+  it('stays on the last setLocale when the older write lands last', async () => {
+    const fake = asyncEchoStorage()
+    const store = createLocaleStore({ ...opts, storage: fake.storage })
+    const seen: string[] = []
+    store.subscribe((s) => seen.push(s.locale))
+    store.setLocale('es')
+    store.setLocale('fr')
+    await fake.land('fr')
+    await fake.land('es')
+    expect(store.getState()).toEqual({ locale: 'fr', preference: 'fr' })
+    expect(seen).toEqual(['es', 'fr'])
+  })
+
+  it('applies an external change when no write is in flight', async () => {
+    const fake = asyncEchoStorage()
+    const store = createLocaleStore({ ...opts, storage: fake.storage })
+    store.setLocale('es')
+    await fake.land('es')
+    fake.external('fr')
+    expect(store.getState()).toEqual({ locale: 'fr', preference: 'fr' })
+  })
+
+  it('a rejected set ends its write, so later external changes apply', async () => {
+    const fake = asyncEchoStorage()
+    const store = createLocaleStore({ ...opts, storage: fake.storage })
+    store.setLocale('es')
+    await fake.fail('es')
+    expect(store.getState().locale).toBe('es')
+    fake.external('fr')
+    expect(store.getState().locale).toBe('fr')
+  })
+})

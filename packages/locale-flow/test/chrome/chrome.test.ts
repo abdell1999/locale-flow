@@ -325,4 +325,27 @@ describe('fix wave: chrome', () => {
       vi.useRealTimers()
     }
   })
+
+  it('uses the API object passed in, without globals', async () => {
+    delete g.browser
+    delete g.chrome
+    Object.defineProperty(globalThis.navigator, 'languages', { value: ['en'], configurable: true })
+    const fakeApi = {
+      i18n: { getUILanguage: () => 'de', getMessage: () => 'Aus api' },
+      runtime: {
+        getURL: (path: string) => `chrome-extension://abc/${path}`,
+      },
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      const m = /_locales\/([^/]+)\//.exec(String(url))
+      const data = m ? ({ de: { title: { message: 'Titel' } }, en: { title: { message: 'Title' } } } as any)[m[1]] : null
+      return { ok: !!data, json: async () => data }
+    })
+    const loc = createExtensionLocale({ available: ['en', 'de'], api: fakeApi, storage: memoryStorage('system') })
+    await loc.ready
+    expect(loc.store.getState().locale).toBe('de')
+    expect(loc.t('whatever')).toBe('Aus api')
+    const messages = await loadMessages('de', 'page', { api: fakeApi })
+    expect(messages?.title.message).toBe('Titel')
+  })
 })

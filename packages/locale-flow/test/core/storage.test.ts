@@ -165,6 +165,22 @@ describe('extensionStorage', () => {
     await expect(Promise.resolve(s.set('es'))).resolves.toBeUndefined()
     expect(s.watch!(() => {})).toBeTypeOf('function')
   })
+  it('uses the API object passed in, without globals', async () => {
+    const data: Record<string, unknown> = {}
+    const fakeApi = {
+      storage: {
+        local: {
+          get: async (k: string) => (k in data ? { [k]: data[k] } : {}),
+          set: async (o: Record<string, unknown>) => { Object.assign(data, o) },
+        },
+      },
+    }
+    const s = extensionStorage('k', 'local', fakeApi)
+    expect(await s.get()).toBeNull()
+    await s.set('v')
+    expect(data).toEqual({ k: 'v' })
+    expect(await s.get()).toBe('v')
+  })
   it('swallows rejections', async () => {
     g.browser = { storage: { local: { get: async () => { throw new Error('x') }, set: async () => { throw new Error('x') } } } }
     const s = extensionStorage('lang')

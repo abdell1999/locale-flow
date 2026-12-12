@@ -57,4 +57,8 @@ describe('extensionPreferences', () => {
     g.browser = { i18n: { getUILanguage: () => { throw new Error('x') } } }
     expect(extensionPreferences()).toEqual(['fr'])
   })
+  it('uses the API object passed in, without globals', () => {
+    Object.defineProperty(globalThis.navigator, 'languages', { value: ['fr'], configurable: true })
+    expect(extensionPreferences({ i18n: { getUILanguage: () => 'de' } })).toEqual(['de', 'fr'])
+  })
 })

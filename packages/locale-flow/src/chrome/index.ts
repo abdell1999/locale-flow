@@ -59,6 +59,8 @@ export function formatMessage(entry: ChromeMessage, substitutions?: Substitution
 }
 
 export interface LoadMessagesOptions {
+  /** Extension API object (e.g. WXT's `browser`). Default: the `browser`/`chrome` global. */
+  api?: unknown
   /** `content` only: give up on the relay after this many ms and return null. Default 4000. */
   timeout?: number
 }
@@ -92,7 +94,7 @@ export async function loadMessages(
   const folder = folderName(locale)
   if (!folder) return null
   try {
-    const api = extensionApi()
+    const api = extensionApi(options.api)
     let data: unknown
     if (context === 'content') {
       const timeout = typeof options.timeout === 'number' && options.timeout >= 0 ? options.timeout : DEFAULT_RELAY_TIMEOUT
@@ -113,10 +115,10 @@ export async function loadMessages(
  * In the background: answer content scripts' `locale-flow:messages` requests with
  * `{ type: 'locale-flow:messages:reply', messages }`. Returns the unregister function.
  */
-export function registerLocaleRelay(): () => void {
+export function registerLocaleRelay(options: { api?: unknown } = {}): () => void {
   let onMessage: any
   try {
-    onMessage = extensionApi()?.runtime?.onMessage
+    onMessage = extensionApi(options?.api)?.runtime?.onMessage
   } catch {
     onMessage = undefined
   }
@@ -124,7 +126,7 @@ export function registerLocaleRelay(): () => void {
   const listener = (message: unknown, _sender: unknown, sendResponse?: (response: unknown) => void) => {
     if (!isObject(message) || message.type !== MESSAGE_TYPE) return undefined
     const folder = folderName(message.locale)
-    const result = (folder ? loadMessages(folder, 'page') : Promise.resolve(null)).then((messages) => ({
+    const result = (folder ? loadMessages(folder, 'page', { api: options?.api }) : Promise.resolve(null)).then((messages) => ({
       type: REPLY_TYPE,
       messages,
     }))
@@ -155,6 +157,8 @@ export function registerLocaleRelay(): () => void {
 }
 
 export interface ExtensionLocaleOptions extends Omit<LocaleStoreOptions, 'preferences' | 'documentLang'> {
+  /** Extension API object (e.g. WXT's `browser`). Default: the `browser`/`chrome` global. */
+  api?: unknown
   /** Manifest `default_locale`. Default `'en'`. */
   defaultLocale?: string
   /** Default `'page'`. `'content'` never touches the document and loads messages through the background relay. */
@@ -184,14 +188,14 @@ function toCatalog(messages: ChromeMessages | null): Catalog | null {
 }
 
 export function createExtensionLocale(options: ExtensionLocaleOptions): ExtensionLocale {
-  const { defaultLocale: defaultOption, context: contextOption, relayTimeout, ...storeOptions } = options
+  const { api, defaultLocale: defaultOption, context: contextOption, relayTimeout, ...storeOptions } = options
   const context = contextOption === 'content' ? 'content' : 'page'
   const defaultLocale = typeof defaultOption === 'string' && defaultOption ? defaultOption : 'en'
   const systemValue = typeof options.systemValue === 'string' ? options.systemValue : 'system'
 
   const store = createLocaleStore({
     ...storeOptions,
-    preferences: extensionPreferences,
+    preferences: () => extensionPreferences(api),
     documentLang: context === 'page',
   })
 
@@ -209,7 +213,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
   const load = (locale: string): Promise<Catalog | null> => {
     let promise = cache.get(locale)
     if (!promise) {
-      promise = loadMessages(locale, context, { timeout: relayTimeout }).then(toCatalog, () => null)
+      promise = loadMessages(locale, context, { timeout: relayTimeout, api }).then(toCatalog, () => null)
       cache.set(locale, promise)
       // Do not keep failures: the file or the relay may be there next time.
       promise.then((catalog) => {
@@ -265,7 +269,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
 
   const getMessage = (key: string, substitutions?: Substitutions): string => {
     try {
-      const text = extensionApi()?.i18n?.getMessage?.(key, toArray(substitutions))
+      const text = extensionApi(api)?.i18n?.getMessage?.(key, toArray(substitutions))
       return typeof text === 'string' && text !== '' ? text : key
     } catch {
       return key

@@ -85,11 +85,16 @@ export function cookieStorage(
   }
 }
 
-export function extensionStorage<T = string>(key: string, area: 'local' | 'sync' = 'local'): LocaleStorage<T> {
+/** Extension storage (`local` or `sync`). `api` (e.g. WXT's `browser`) replaces the `browser`/`chrome` globals. */
+export function extensionStorage<T = string>(
+  key: string,
+  area: 'local' | 'sync' = 'local',
+  api?: unknown,
+): LocaleStorage<T> {
   return {
     async get() {
       try {
-        const res = await extensionApi().storage[area].get(key)
+        const res = await extensionApi(api).storage[area].get(key)
         const v = res?.[key]
         return v === undefined ? null : (v as T)
       } catch {
@@ -98,7 +103,7 @@ export function extensionStorage<T = string>(key: string, area: 'local' | 'sync'
     },
     async set(value) {
       try {
-        await extensionApi().storage[area].set({ [key]: value })
+        await extensionApi(api).storage[area].set({ [key]: value })
       } catch {
         // ignore
       }
@@ -106,7 +111,7 @@ export function extensionStorage<T = string>(key: string, area: 'local' | 'sync'
     watch(listener) {
       let onChanged: any
       try {
-        onChanged = extensionApi()?.storage?.onChanged
+        onChanged = extensionApi(api)?.storage?.onChanged
       } catch {
         return () => {}
       }

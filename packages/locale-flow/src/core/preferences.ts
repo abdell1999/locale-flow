@@ -20,11 +20,11 @@ export function browserPreferences(
   }
 }
 
-/** Extension UI language first, then the navigator languages, deduped by normalized tag. */
-export function extensionPreferences(): string[] {
+/** Extension UI language first, then the navigator languages, deduped by normalized tag. `api` replaces the globals. */
+export function extensionPreferences(api?: unknown): string[] {
   const result: string[] = []
   try {
-    const ui = extensionApi()?.i18n?.getUILanguage?.()
+    const ui = extensionApi(api)?.i18n?.getUILanguage?.()
     if (typeof ui === 'string' && ui.trim()) result.push(ui)
   } catch {
     // ignore: fall back to navigator languages

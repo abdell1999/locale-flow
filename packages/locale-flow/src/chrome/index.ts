@@ -13,6 +13,8 @@ type Substitutions = string | number | readonly (string | number)[]
 
 const MESSAGE_TYPE = 'locale-flow:messages'
 const REPLY_TYPE = 'locale-flow:messages:reply'
+const BATCH_TYPE = 'locale-flow:messages-batch'
+const BATCH_REPLY_TYPE = 'locale-flow:messages-batch:reply'
 const DEFAULT_RELAY_TIMEOUT = 4000
 /** `$NAME$` with at least one non-digit, so `$1$UNIT$` is `$1` followed by `$UNIT$`. */
 const NAMED_PLACEHOLDER = /\$([A-Za-z0-9_@]*[A-Za-z_@][A-Za-z0-9_@]*)\$/g
@@ -82,9 +84,16 @@ function errorText(err: unknown): string {
   return err instanceof HttpStatusError ? err.message : String(err)
 }
 
+/** The relay did not answer in time; its text is `relay timeout`. */
+class RelayTimeoutError extends Error {
+  constructor() {
+    super('relay timeout')
+  }
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('relay timeout')), ms)
+    const timer = setTimeout(() => reject(new RelayTimeoutError()), ms)
     promise.then(
       (value) => {
         clearTimeout(timer)
@@ -98,19 +107,25 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   })
 }
 
+type LoadResult = { messages: ChromeMessages | null; error?: unknown }
+
+function relayTimeout(options: Pick<LoadMessagesOptions, 'timeout'>): number {
+  return typeof options.timeout === 'number' && options.timeout >= 0 ? options.timeout : DEFAULT_RELAY_TIMEOUT
+}
+
 /** Load without reporting: the messages, or null plus the reason (null for an invalid locale). */
 async function loadMessagesResult(
   locale: string,
   context: 'page' | 'content',
   options: Pick<LoadMessagesOptions, 'api' | 'timeout'>,
-): Promise<{ messages: ChromeMessages | null; error?: unknown }> {
+): Promise<LoadResult> {
   const folder = folderName(locale)
   if (!folder) return { messages: null }
   try {
     const api = extensionApi(options.api)
     let data: unknown
     if (context === 'content') {
-      const timeout = typeof options.timeout === 'number' && options.timeout >= 0 ? options.timeout : DEFAULT_RELAY_TIMEOUT
+      const timeout = relayTimeout(options)
       const reply = await withTimeout(Promise.resolve(api.runtime.sendMessage({ type: MESSAGE_TYPE, locale: folder })), timeout)
       if (isObject(reply) && reply.type === REPLY_TYPE) {
         if (typeof reply.error === 'string' && reply.error) return { messages: null, error: new Error(reply.error) }
@@ -129,6 +144,48 @@ async function loadMessagesResult(
   }
 }
 
+function reportError(options: LoadMessagesOptions, info: LocaleLoadError): void {
+  if (typeof options.onError !== 'function') return
+  try {
+    options.onError(info)
+  } catch {
+    // ignore: a failing hook must not break the load
+  }
+}
+
+/**
+ * `content`: one batch request to the relay for all folders. If the background does not know the
+ * batch type (other reply or rejected `sendMessage`), one 0.1.0 request per folder with the time left.
+ */
+async function relayBatch(folders: string[], options: Pick<LoadMessagesOptions, 'api' | 'timeout'>): Promise<Map<string, LoadResult>> {
+  const timeout = relayTimeout(options)
+  const started = Date.now()
+  const results = new Map<string, LoadResult>()
+  try {
+    const api = extensionApi(options.api)
+    const reply = await withTimeout(Promise.resolve(api.runtime.sendMessage({ type: BATCH_TYPE, locales: folders })), timeout)
+    if (isObject(reply) && reply.type === BATCH_REPLY_TYPE && isObject(reply.messages)) {
+      const messages = reply.messages
+      const errors = isObject(reply.errors) ? reply.errors : {}
+      for (const folder of folders) {
+        const text = errors[folder]
+        if (typeof text === 'string' && text) results.set(folder, { messages: null, error: new Error(text) })
+        else results.set(folder, { messages: isObject(messages[folder]) ? (messages[folder] as ChromeMessages) : null })
+      }
+      return results
+    }
+  } catch (error) {
+    if (error instanceof RelayTimeoutError) {
+      for (const folder of folders) results.set(folder, { messages: null, error })
+      return results
+    }
+  }
+  const left = Math.max(0, timeout - (Date.now() - started))
+  const loaded = await Promise.all(folders.map((folder) => loadMessagesResult(folder, 'content', { api: options.api, timeout: left })))
+  folders.forEach((folder, i) => results.set(folder, loaded[i]))
+  return results
+}
+
 /**
  * `messages.json` of a locale folder. `page` fetches it from the extension; `content` asks the
  * background (see `registerLocaleRelay`) and accepts only the relay's reply. Null on any failure
@@ -140,19 +197,44 @@ export async function loadMessages(
   options: LoadMessagesOptions = {},
 ): Promise<ChromeMessages | null> {
   const { messages, error } = await loadMessagesResult(locale, context, options)
-  if (error !== undefined && typeof options.onError === 'function') {
-    try {
-      options.onError({ locale, context, error })
-    } catch {
-      // ignore: a failing hook must not break the load
-    }
-  }
+  if (error !== undefined) reportError(options, { locale, context, error })
   return messages
 }
 
 /**
+ * Several locales at once, keyed by the locales passed in (null when one fails). `page` loads each
+ * file in parallel; `content` asks the relay once (`locale-flow:messages-batch`) and, if the background
+ * only knows 0.1.0, asks once per locale within the same total `timeout`. `onError` fires once per failed locale.
+ */
+export async function loadMessagesBatch(
+  locales: readonly string[],
+  context: 'page' | 'content',
+  options: LoadMessagesOptions = {},
+): Promise<Record<string, ChromeMessages | null>> {
+  const unique = [...new Set(Array.isArray(locales) ? locales : [])]
+  const folders = [...new Set(unique.map(folderName).filter((folder): folder is string => folder !== null))]
+  let byFolder: Map<string, LoadResult>
+  if (context === 'content' && folders.length > 0) {
+    byFolder = await relayBatch(folders, options)
+  } else {
+    const loaded = await Promise.all(folders.map((folder) => loadMessagesResult(folder, 'page', options)))
+    byFolder = new Map(folders.map((folder, i) => [folder, loaded[i]]))
+  }
+  const result: Record<string, ChromeMessages | null> = {}
+  for (const locale of unique) {
+    const folder = folderName(locale)
+    const loaded = folder ? byFolder.get(folder) : undefined
+    result[locale] = loaded?.messages ?? null
+    if (loaded?.error !== undefined) reportError(options, { locale, context, error: loaded.error })
+  }
+  return result
+}
+
+/**
  * In the background: answer content scripts' `locale-flow:messages` requests with
- * `{ type: 'locale-flow:messages:reply', messages, error? }` (`error` is the failure text). Returns the unregister function.
+ * `{ type: 'locale-flow:messages:reply', messages, error? }` (`error` is the failure text), and
+ * `locale-flow:messages-batch` requests with `{ type: 'locale-flow:messages-batch:reply', messages, errors? }`
+ * (both keyed by folder). Loaded files are kept in memory per registration; failures are not. Returns the unregister function.
  */
 export function registerLocaleRelay(options: { api?: unknown } = {}): () => void {
   let onMessage: any
@@ -162,16 +244,46 @@ export function registerLocaleRelay(options: { api?: unknown } = {}): () => void
     onMessage = undefined
   }
   if (!onMessage?.addListener) return () => {}
+  const cache = new Map<string, Promise<LoadResult>>()
+  const load = (folder: string): Promise<LoadResult> => {
+    let promise = cache.get(folder)
+    if (!promise) {
+      const loading = loadMessagesResult(folder, 'page', { api: options?.api })
+      cache.set(folder, loading)
+      // Do not keep failures: the next request tries again.
+      loading.then((loaded) => {
+        if (!loaded.messages && cache.get(folder) === loading) cache.delete(folder)
+      })
+      promise = loading
+    }
+    return promise
+  }
+  const answerOne = (locale: unknown) => {
+    const folder = folderName(locale)
+    return (folder ? load(folder) : Promise.resolve<LoadResult>({ messages: null })).then((loaded) => ({
+      type: REPLY_TYPE,
+      messages: loaded.messages,
+      ...(loaded.error !== undefined ? { error: errorText(loaded.error) } : {}),
+    }))
+  }
+  const answerBatch = (locales: unknown[]) => {
+    const folders = [...new Set(locales.map(folderName).filter((folder): folder is string => folder !== null))]
+    return Promise.all(folders.map(load)).then((loaded) => {
+      const messages: Record<string, ChromeMessages | null> = {}
+      const errors: Record<string, string> = {}
+      folders.forEach((folder, i) => {
+        messages[folder] = loaded[i].messages
+        if (loaded[i].error !== undefined) errors[folder] = errorText(loaded[i].error)
+      })
+      return { type: BATCH_REPLY_TYPE, messages, ...(Object.keys(errors).length > 0 ? { errors } : {}) }
+    })
+  }
   const listener = (message: unknown, _sender: unknown, sendResponse?: (response: unknown) => void) => {
-    if (!isObject(message) || message.type !== MESSAGE_TYPE) return undefined
-    const folder = folderName(message.locale)
-    const result = (folder ? loadMessagesResult(folder, 'page', { api: options?.api }) : Promise.resolve({ messages: null })).then(
-      (loaded) => ({
-        type: REPLY_TYPE,
-        messages: loaded.messages,
-        ...('error' in loaded && loaded.error !== undefined ? { error: errorText(loaded.error) } : {}),
-      }),
-    )
+    if (!isObject(message)) return undefined
+    let result: Promise<unknown>
+    if (message.type === MESSAGE_TYPE) result = answerOne(message.locale)
+    else if (message.type === BATCH_TYPE && Array.isArray(message.locales)) result = answerBatch(message.locales)
+    else return undefined
     if (typeof sendResponse === 'function') {
       result.then((data) => {
         try {
@@ -254,17 +366,21 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
   let synced: LocaleState | undefined
   let current: Promise<void> = Promise.resolve()
 
-  const load = (locale: string): Promise<Catalog | null> => {
-    let promise = cache.get(locale)
-    if (!promise) {
-      promise = loadMessages(locale, context, { timeout: relayTimeout, api, onError }).then(toCatalog, () => null)
-      cache.set(locale, promise)
-      // Do not keep failures: the file or the relay may be there next time.
-      promise.then((catalog) => {
-        if (!catalog && cache.get(locale) === promise) cache.delete(locale)
-      })
+  /** Catalogs for these locales; the ones not cached yet are loaded with a single `loadMessagesBatch`. */
+  const load = (locales: string[]): Promise<(Catalog | null)[]> => {
+    const missing = locales.filter((locale, i) => !cache.has(locale) && locales.indexOf(locale) === i)
+    if (missing.length > 0) {
+      const batch = loadMessagesBatch(missing, context, { timeout: relayTimeout, api, onError })
+      for (const locale of missing) {
+        const promise = batch.then((loaded) => toCatalog(loaded[locale] ?? null), () => null)
+        cache.set(locale, promise)
+        // Do not keep failures: the file or the relay may be there next time.
+        promise.then((catalog) => {
+          if (!catalog && cache.get(locale) === promise) cache.delete(locale)
+        })
+      }
     }
-    return promise
+    return Promise.all(locales.map((locale) => cache.get(locale) as Promise<Catalog | null>))
   }
 
   const notify = () => {
@@ -286,7 +402,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
       return Promise.resolve()
     }
     const locale = state.locale
-    return Promise.all([load(locale), locale === defaultLocale ? null : load(defaultLocale)]).then(
+    return load(locale === defaultLocale ? [locale] : [locale, defaultLocale]).then(
       ([chosen, fallback]) => {
         if (mine !== token) return
         active = { system: false, chosen, fallback: locale === defaultLocale ? chosen : fallback }

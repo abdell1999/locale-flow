@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createExtensionLocale, formatMessage, loadMessages, registerLocaleRelay, type ChromeMessages,
+  createExtensionLocale, formatMessage, loadMessages, loadMessagesBatch, registerLocaleRelay, type ChromeMessages,
 } from '../../src/chrome/index'
 import { memoryStorage } from '../../src/core/storage'
 
@@ -174,7 +174,7 @@ describe('createExtensionLocale', () => {
     await loc.ready
     expect(loc.t('title')).toBe('Título')
     expect(loc.t('onlyEn')).toBe('Only in English')
-    expect(g.browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'locale-flow:messages', locale: 'es' })
+    expect(g.browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'locale-flow:messages-batch', locales: ['es', 'en'] })
     expect(document.documentElement.lang).toBe('xx')
     off()
   })
@@ -436,5 +436,115 @@ describe('onError', () => {
     const reply = await listener({ type: 'locale-flow:messages', locale: 'es' }, {})
     expect(reply).toEqual({ type: 'locale-flow:messages:reply', messages: files.es })
     expect(getURL).toHaveBeenCalledWith('_locales/es/messages.json')
+  })
+})
+
+describe('relay batch', () => {
+  /** A 0.1.0 background: answers only `locale-flow:messages`, ignores the batch type. */
+  function oldRelay(listeners: Set<(...args: any[]) => any>) {
+    listeners.add((message: any, _s: unknown, send: (r: unknown) => void) => {
+      if (message?.type !== 'locale-flow:messages') return undefined
+      const locale = message.locale as string
+      send({ type: 'locale-flow:messages:reply', messages: files[locale] ?? null })
+      return true
+    })
+  }
+
+  it('content + new relay: one sendMessage for chosen and default', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    const loc = createExtensionLocale({
+      available: ['en', 'fr'], defaultLocale: 'en', storage: memoryStorage('fr'), context: 'content',
+    })
+    await loc.ready
+    expect(g.browser.runtime.sendMessage).toHaveBeenCalledTimes(1)
+    expect(g.browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'locale-flow:messages-batch', locales: ['fr', 'en'] })
+    expect(loc.t('title')).toBe('Titre')
+    expect(loc.t('onlyEn')).toBe('Only in English')
+    off()
+  })
+
+  it('content + 0.1.0 background: falls back to one message per locale', async () => {
+    const { listeners } = stubBrowser()
+    oldRelay(listeners)
+    const loc = createExtensionLocale({
+      available: ['en', 'fr'], defaultLocale: 'en', storage: memoryStorage('fr'), context: 'content',
+    })
+    await loc.ready
+    expect(loc.t('title')).toBe('Titre')
+    expect(loc.t('onlyEn')).toBe('Only in English')
+    expect(g.browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'locale-flow:messages', locale: 'fr' })
+    expect(g.browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'locale-flow:messages', locale: 'en' })
+  })
+
+  it('content fallback runs inside the same total timeout', async () => {
+    stubBrowser()
+    // The batch is dropped after 30 ms (as if the port closed); the 0.1.0 replies never come.
+    const sendMessage = g.browser.runtime.sendMessage
+    sendMessage.mockImplementation(async (message: any) => {
+      if (message.type === 'locale-flow:messages-batch') {
+        await wait(30)
+        throw new Error('The message port closed before a response was received.')
+      }
+      return new Promise(() => {})
+    })
+    const onError = vi.fn()
+    const started = Date.now()
+    const result = await loadMessagesBatch(['fr', 'en'], 'content', { timeout: 80, onError })
+    const elapsed = Date.now() - started
+    expect(result).toEqual({ fr: null, en: null })
+    expect(elapsed).toBeLessThan(130)
+    expect(sendMessage).toHaveBeenCalledTimes(3)
+    expect(onError).toHaveBeenCalledTimes(2)
+    expect(onError.mock.calls.map((c) => c[0].error.message)).toEqual(['relay timeout', 'relay timeout'])
+  })
+
+  it('content batch reply errors reach onError once per failed locale', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    const onError = vi.fn()
+    const result = await loadMessagesBatch(['fr', 'de', 'en', 'fr'], 'content', { onError })
+    expect(result).toEqual({ fr: files.fr, de: null, en: files.en })
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toMatchObject({ locale: 'de', context: 'content' })
+    expect(onError.mock.calls[0][0].error.message).toBe('HTTP 404')
+    off()
+  })
+
+  it('page batch loads each locale directly', async () => {
+    stubBrowser()
+    expect(await loadMessagesBatch(['es', 'en'], 'page')).toEqual({ es: files.es, en: files.en })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('background: caches successes per folder, not failures', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    await g.browser.runtime.sendMessage({ type: 'locale-flow:messages-batch', locales: ['fr'] })
+    await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'fr' })
+    const frCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('_locales/fr/messages.json')).length
+    expect(frCalls()).toBe(1)
+    const deCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('_locales/de/messages.json')).length
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages-batch', locales: ['de', 'fr'] })).toEqual({
+      type: 'locale-flow:messages-batch:reply',
+      messages: { de: null, fr: files.fr },
+      errors: { de: 'HTTP 404' },
+    })
+    await g.browser.runtime.sendMessage({ type: 'locale-flow:messages-batch', locales: ['de'] })
+    expect(deCalls()).toBe(2)
+    expect(frCalls()).toBe(1)
+    off()
+  })
+
+  it('background: a 0.1.0 message still gets the 0.1.0 reply', async () => {
+    stubBrowser()
+    const off = registerLocaleRelay()
+    expect(await g.browser.runtime.sendMessage({ type: 'locale-flow:messages', locale: 'fr' })).toEqual({
+      type: 'locale-flow:messages:reply',
+      messages: files.fr,
+    })
+    const ok = await g.browser.runtime.sendMessage({ type: 'locale-flow:messages-batch', locales: ['fr'] })
+    expect('errors' in ok).toBe(false)
+    off()
   })
 })

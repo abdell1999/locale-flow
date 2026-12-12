@@ -1,6 +1,8 @@
+import { applyDocumentLang } from '../core/document'
 import { extensionApi } from '../core/extension-api'
 import { extensionPreferences } from '../core/preferences'
 import { createLocaleStore, type LocaleState, type LocaleStore, type LocaleStoreOptions } from '../core/store'
+import { normalizeTag } from '../core/tags'
 
 export interface ChromeMessage {
   message: string
@@ -16,6 +18,8 @@ const REPLY_TYPE = 'locale-flow:messages:reply'
 const BATCH_TYPE = 'locale-flow:messages-batch'
 const BATCH_REPLY_TYPE = 'locale-flow:messages-batch:reply'
 const DEFAULT_RELAY_TIMEOUT = 4000
+/** `localStorage` key holding the last resolved locale of an extension page. */
+const LAST_LOCALE_KEY = 'locale-flow:last-locale'
 /** `$NAME$` with at least one non-digit, so `$1$UNIT$` is `$1` followed by `$UNIT$`. */
 const NAMED_PLACEHOLDER = /\$([A-Za-z0-9_@]*[A-Za-z_@][A-Za-z0-9_@]*)\$/g
 const LOCALE_FOLDER = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,8})*$/
@@ -321,6 +325,11 @@ export interface ExtensionLocaleOptions extends Omit<LocaleStoreOptions, 'prefer
   context?: 'page' | 'content'
   /** `content` only: ms to wait for the background relay before using `i18n.getMessage`. Default 4000. */
   relayTimeout?: number
+  /**
+   * `page` only: remember the last resolved locale in `localStorage` and use it as the first guess for
+   * `<html lang dir>` while the (async) extension storage is read; the real storage always wins. Default `true`.
+   */
+  rememberLocale?: boolean
 }
 
 export interface ExtensionLocale {
@@ -343,8 +352,25 @@ function toCatalog(messages: ChromeMessages | null): Catalog | null {
   return catalog
 }
 
+/** The saved last locale, or null when there is none or `localStorage` is unreadable. */
+function readLastLocale(): string | null {
+  try {
+    return localStorage.getItem(LAST_LOCALE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function writeLastLocale(locale: string): void {
+  try {
+    localStorage.setItem(LAST_LOCALE_KEY, locale)
+  } catch {
+    // ignore: nothing to remember it with
+  }
+}
+
 export function createExtensionLocale(options: ExtensionLocaleOptions): ExtensionLocale {
-  const { api, onError, defaultLocale: defaultOption, context: contextOption, relayTimeout, ...storeOptions } = options
+  const { api, onError, defaultLocale: defaultOption, context: contextOption, relayTimeout, rememberLocale, ...storeOptions } = options
   const context = contextOption === 'content' ? 'content' : 'page'
   const defaultLocale = typeof defaultOption === 'string' && defaultOption ? defaultOption : 'en'
   const systemValue = typeof options.systemValue === 'string' ? options.systemValue : 'system'
@@ -354,6 +380,19 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
     preferences: () => extensionPreferences(api),
     documentLang: context === 'page',
   })
+
+  const remember = context === 'page' && rememberLocale !== false
+  if (remember) {
+    // First guess for <html lang dir>: the entry of `available` equal (normalized) to the remembered one.
+    const guess = normalizeTag(readLastLocale() ?? '')
+    const entry = guess ? store.available.find((a) => normalizeTag(a) === guess) : undefined
+    if (entry !== undefined) applyDocumentLang(entry)
+  }
+  /** The store's real locale becomes the document's and the remembered one. */
+  const settle = (state: LocaleState) => {
+    applyDocumentLang(state.locale)
+    writeLastLocale(state.locale)
+  }
 
   const listeners = new Set<() => void>()
   const cache = new Map<string, Promise<Catalog | null>>()
@@ -413,12 +452,14 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
   }
 
   store.subscribe((state) => {
+    if (remember) writeLastLocale(state.locale)
     current = sync(state)
   })
 
   const ready: Promise<void> = store.ready
     .then(() => {
       const state = store.getState()
+      if (remember) settle(state)
       if (state !== synced) current = sync(state)
       return current
     })

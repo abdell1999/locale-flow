@@ -548,3 +548,98 @@ describe('relay batch', () => {
     off()
   })
 })
+
+describe('remembered locale for <html lang>', () => {
+  const KEY = 'locale-flow:last-locale'
+  /** Async storage that answers after a tick. */
+  const lateStorage = (value: string) => ({
+    get: () => new Promise<string>((resolve) => setTimeout(() => resolve(value), 0)),
+    set: () => {},
+  })
+
+  let local: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn> }
+  let data: Map<string, string>
+
+  beforeEach(() => {
+    // Node's own `localStorage` global shadows happy-dom's here, so stub a plain one.
+    data = new Map()
+    local = {
+      getItem: vi.fn((k: string) => data.get(k) ?? null),
+      setItem: vi.fn((k: string, v: string) => void data.set(k, String(v))),
+    }
+    vi.stubGlobal('localStorage', local)
+    document.documentElement.removeAttribute('dir')
+  })
+
+  it('uses the remembered locale at once, before the storage answers', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'ar')
+    const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('ar') })
+    expect(document.documentElement.lang).toBe('ar')
+    expect(document.documentElement.dir).toBe('rtl')
+    await loc.ready
+    expect(document.documentElement.lang).toBe('ar')
+  })
+
+  it('the real storage wins and updates the remembered locale', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'ar')
+    const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('es') })
+    expect(document.documentElement.lang).toBe('ar')
+    await loc.ready
+    expect(document.documentElement.lang).toBe('es')
+    expect(document.documentElement.dir).toBe('ltr')
+    expect(localStorage.getItem(KEY)).toBe('es')
+  })
+
+  it('re-applies the real locale even when the state did not change', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'ar')
+    // Nothing saved: the store already resolved to 'en' from the browser, so ready changes no state.
+    const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('') })
+    expect(document.documentElement.lang).toBe('ar')
+    await loc.ready
+    expect(document.documentElement.lang).toBe('en')
+    expect(localStorage.getItem(KEY)).toBe('en')
+  })
+
+  it('ignores a remembered locale that is not available, or a localStorage that throws', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'de')
+    const a = createExtensionLocale({ available: ['en', 'es'], storage: lateStorage('es') })
+    expect(document.documentElement.lang).toBe('en')
+    await a.ready
+    local.getItem.mockImplementation(() => {
+      throw new Error('denied')
+    })
+    local.setItem.mockImplementation(() => {
+      throw new Error('denied')
+    })
+    document.documentElement.lang = 'xx'
+    const b = createExtensionLocale({ available: ['en', 'es'], storage: lateStorage('es') })
+    expect(document.documentElement.lang).toBe('en')
+    await expect(b.ready).resolves.toBeUndefined()
+    expect(document.documentElement.lang).toBe('es')
+  })
+
+  it('rememberLocale: false neither reads nor writes the key', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'ar')
+    const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('es'), rememberLocale: false })
+    expect(document.documentElement.lang).toBe('en')
+    await loc.ready
+    expect(localStorage.getItem(KEY)).toBe('ar')
+  })
+
+  it('content context does not read or write the key nor touch the document', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'ar')
+    local.setItem.mockClear()
+    const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('es'), context: 'content' })
+    await loc.ready
+    expect(local.getItem).not.toHaveBeenCalled()
+    expect(local.setItem).not.toHaveBeenCalled()
+    expect(document.documentElement.lang).toBe('xx')
+    expect(localStorage.getItem(KEY)).toBe('ar')
+  })
+})

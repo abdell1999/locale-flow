@@ -333,7 +333,7 @@ i18n.store.setLocale('es')
 
 - While the preference is the system value, `t()` is `chrome.i18n.getMessage`. After the user chooses a language, `t()` loads that locale's `_locales/<locale>/messages.json`. It looks in the chosen locale, then in `defaultLocale`, then in `chrome.i18n`, and finally returns the key. It never throws.
 - Locale names such as `pt-BR` map to the `pt_BR` folder.
-- Placeholders, `$1` to `$9` and `$$` follow chrome.i18n. A `$NAME$` placeholder needs at least one non-digit, so `$1$UNIT$` is `$1` followed by `$UNIT$`. `formatMessage(entry, substitutions)` exposes that formatting.
+- Placeholders, `$1` to `$9` and `$` follow chrome.i18n, checked against Chrome 159: a run of `$` loses one (`$$` → `$`), a missing substitution is empty, and a lone `$` is dropped with the character after it. Chrome refuses to load an extension with an unknown `$NAME$` or with `$1$UNIT$`; `t()` leaves an unknown `$NAME$` as written and reads `$1$UNIT$` as `$1` followed by `$UNIT$`. Chrome returns nothing for more than 9 substitutions; `t()` ignores the extra ones. `formatMessage(entry, substitutions)` exposes that formatting.
 - Content scripts get the messages from the background. Create the store with `context: 'content'` and register the relay once in the background script:
 
 ```ts

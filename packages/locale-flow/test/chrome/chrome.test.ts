@@ -103,6 +103,76 @@ describe('formatMessage', () => {
   })
 })
 
+// Expected values are what chrome.i18n.getMessage returned in Chromium 159 (Playwright chromium-1255)
+// for the same messages.json entry, loaded as an unpacked MV3 extension with default_locale "en".
+describe('formatMessage pinned against chrome.i18n', () => {
+  it('missing substitution: chrome.i18n gives "[a|]" and "[|]"', () => {
+    expect(formatMessage({ message: '[$1|$2]' }, ['a'])).toBe('[a|]')
+    expect(formatMessage({ message: '[$1|$2]' })).toBe('[|]')
+  })
+
+  it('numbers and a single string: chrome.i18n gives "1 of 3" and "x of "', () => {
+    expect(formatMessage({ message: '$1 of $2' }, [1, 3])).toBe('1 of 3')
+    expect(formatMessage({ message: '$1 of $2' }, 'x')).toBe('x of ')
+  })
+
+  it('$NAME$ without substitutions: chrome.i18n gives "Hi Bob!" and "Hi , $5"', () => {
+    expect(formatMessage({ message: 'Hi $USER$!', placeholders: { user: { content: 'Bob' } } })).toBe('Hi Bob!')
+    expect(formatMessage({ message: 'Hi $USER$, $$5', placeholders: { user: { content: '$1' } } })).toBe('Hi , $5')
+    expect(formatMessage({ message: 'Hi $USER$, $$5', placeholders: { user: { content: '$1' } } }, ['Ana'])).toBe('Hi Ana, $5')
+  })
+
+  it('placeholder name in another case: chrome.i18n gives "Bo!"', () => {
+    expect(formatMessage({ message: '$Name$!', placeholders: { NAME: { content: 'Bo' } } })).toBe('Bo!')
+  })
+
+  it('$1 next to a placeholder: chrome.i18n gives "5 kg" for "$1 $UNIT$"', () => {
+    expect(formatMessage({ message: '$1 $UNIT$', placeholders: { unit: { content: 'kg' } } }, ['5'])).toBe('5 kg')
+  })
+
+  it('runs of $ lose one $: chrome.i18n gives "a $ b $$$ c $1" and "a$$b $$1"', () => {
+    expect(formatMessage({ message: 'a $$ b $$$$ c $$1' }, ['X'])).toBe('a $ b $$$ c $1')
+    expect(formatMessage({ message: 'a$$$b $$$1' }, ['S'])).toBe('a$$b $$1')
+  })
+
+  it('a lone $ is dropped with the next character: chrome.i18n gives "cost 5  " and "end "', () => {
+    expect(formatMessage({ message: 'cost $ 5 $0 $a' })).toBe('cost 5  ')
+    expect(formatMessage({ message: 'end $' })).toBe('end ')
+  })
+
+  it('placeholder content is formatted, substitutions are not: chrome.i18n gives "[$  B]" and "[$$ $x]"', () => {
+    expect(formatMessage({ message: '[$P$]', placeholders: { p: { content: '$$ $x $2' } } }, ['A', 'B'])).toBe('[$  B]')
+    expect(formatMessage({ message: '[$1]' }, ['$$ $x'])).toBe('[$$ $x]')
+    expect(formatMessage({ message: '$1 $2' }, ['$2', 'b'])).toBe('$2 b')
+  })
+
+  it('only $1-$9 exist: chrome.i18n gives "1 9 10" for "$1 $9 $10" with 9 substitutions', () => {
+    expect(formatMessage({ message: '$1 $9 $10' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9'])).toBe('1 9 10')
+  })
+
+  it('more than 9 substitutions: chrome.i18n gives undefined; formatMessage ignores the extra ones', () => {
+    const ten = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
+    expect(formatMessage({ message: '$1 $9 $10' }, ten)).toBe('1 9 10')
+  })
+
+  it('Chrome refuses to load an unknown $NAME$ ("Variable $NOPE$ used but not defined."); formatMessage leaves it', () => {
+    expect(formatMessage({ message: 'x $NOPE$ y' })).toBe('x $NOPE$ y')
+  })
+
+  it('a $ before a non-ASCII character: chrome.i18n drops one UTF-8 byte (U+FFFD left); formatMessage drops the character', () => {
+    expect(formatMessage({ message: 'x$\u{1F600}y $éz' })).toBe('xy z')
+  })
+
+  it('message keys in any case: chrome.i18n gives "mixed key" for MixedKey, mixedkey and MIXEDKEY', async () => {
+    stubBrowser()
+    const loc = createExtensionLocale({ available: ['en', 'es'], storage: memoryStorage('en') })
+    await loc.ready
+    expect(loc.t('onlyEn')).toBe('Only in English')
+    expect(loc.t('onlyen')).toBe('Only in English')
+    expect(loc.t('ONLYEN')).toBe('Only in English')
+  })
+})
+
 describe('loadMessages', () => {
   it('page context fetches the file through runtime.getURL', async () => {
     stubBrowser()
@@ -283,7 +353,9 @@ describe('registerLocaleRelay', () => {
 describe('fix wave: chrome', () => {
   it('formatMessage does not treat $1$ in $1$UNIT$ as a named placeholder', () => {
     expect(formatMessage({ message: '$1$UNIT$', placeholders: { unit: { content: 'kg' } } }, 5)).toBe('5kg')
-    expect(formatMessage({ message: '$2$1$' }, ['a', 'b'])).toBe('ba$')
+    // Chrome refuses to load both messages ("Variable $1$ used but not defined."); a trailing lone $ is
+    // dropped as in "end $" (chrome.i18n gives "end ").
+    expect(formatMessage({ message: '$2$1$' }, ['a', 'b'])).toBe('ba')
   })
 
   it('content side ignores a reply that is not the relay shape', async () => {

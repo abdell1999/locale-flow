@@ -42,8 +42,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * After placeholders, Chrome's `$` pass: a run of `$` loses one `$`, `$1`…`$9` is a substitution,
+ * and a `$` before anything else (or at the end) is dropped with that character. A `$NAME$` still
+ * there (unknown placeholder) is matched first so it stays as written.
+ */
+const DOLLAR_SEQUENCE = new RegExp(`${NAMED_PLACEHOLDER.source}|\\$(?:(\\$+)|([1-9])|[\\s\\S]?)`, 'gu')
+
+/**
  * chrome.i18n formatting: `$NAME$` → placeholder content (name case-insensitive, unknown left as written),
- * then in one pass `$$` → `$` and `$1`…`$9` → substitutions (missing → `''`).
+ * then in one pass over the result `$$…` → one `$` fewer, `$1`…`$9` → substitutions (missing → `''`,
+ * extra ones ignored) and any other `$x` → `''`. Checked against Chrome 159's `chrome.i18n.getMessage`;
+ * the one difference is a `$` before a non-ASCII character, which Chrome drops with one UTF-8 byte.
  */
 export function formatMessage(entry: ChromeMessage, substitutions?: Substitutions): string {
   const message = typeof entry?.message === 'string' ? entry.message : ''
@@ -58,9 +67,11 @@ export function formatMessage(entry: ChromeMessage, substitutions?: Substitution
     const content = placeholders.get(name.toLowerCase())
     return content === undefined ? match : content
   })
-  return named.replace(/\$\$|\$([1-9])/g, (match, n: string | undefined) => {
-    if (match === '$$') return '$'
-    return subs[Number(n) - 1] ?? ''
+  return named.replace(DOLLAR_SEQUENCE, (match, name: string | undefined, run: string | undefined, n: string | undefined) => {
+    if (name !== undefined) return match
+    if (run !== undefined) return run
+    if (n !== undefined) return subs[Number(n) - 1] ?? ''
+    return ''
   })
 }
 

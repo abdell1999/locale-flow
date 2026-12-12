@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Window } from 'happy-dom'
@@ -10,6 +10,26 @@ import type { NuxtApp } from '#app'
 
 // Paths, not URLs: happy-dom's URL is not Node's.
 const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+
+/**
+ * Reads a built file of this package and every relative file it imports, transitively.
+ * `toFile` maps an import specifier to the file to read (for d.ts: `x.js` -> `x.d.ts`).
+ */
+function builtGraph(entry: string, toFile: (rel: string) => string): Map<string, string> {
+  const files = new Map<string, string>()
+  const visit = (file: string) => {
+    if (files.has(file)) return
+    if (!existsSync(file)) throw new Error(`${file} is missing: run the build first (pnpm build, or pnpm test)`)
+    // Comments dropped: the JSDoc may name #app; only code counts.
+    const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    files.set(file, code)
+    for (const [, rel] of code.matchAll(/(?:from|import)\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      visit(resolve(dirname(file), toFile(rel)))
+    }
+  }
+  visit(join(pkgDir, entry))
+  return files
+}
 
 let mounted: Array<() => unknown> = []
 
@@ -81,18 +101,17 @@ describe('locale-flow/nuxt/testing', () => {
       import: './dist/nuxt/testing.js',
     })
     // The entry and every chunk it pulls in (vitest aliases #app to a stub, so importing it proves nothing).
-    const seen = new Set<string>()
-    const visit = (file: string) => {
-      if (seen.has(file)) return
-      seen.add(file)
-      const code = readFileSync(file, 'utf8')
-      expect(code, file).not.toMatch(/#app|#imports|@nuxt\/kit|from ['"]nuxt/)
-      for (const [, rel] of code.matchAll(/(?:from|import)\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
-        visit(resolve(dirname(file), rel))
-      }
+    const files = builtGraph('dist/nuxt/testing.js', (rel) => rel)
+    for (const [file, code] of files) expect(code, file).not.toMatch(/#app|#imports|@nuxt\/kit|from ['"]nuxt/)
+    expect(files.size).toBeGreaterThan(1)
+  })
+
+  it('its types never pull in module.d.ts, #app or @nuxt/schema', () => {
+    const files = builtGraph('dist/nuxt/testing.d.ts', (rel) => rel.replace(/\.js$/, '.d.ts'))
+    for (const [file, code] of files) {
+      expect(code, file).not.toMatch(/#app|#imports|@nuxt\/schema|@nuxt\/kit|module\.js|from ['"]nuxt/)
     }
-    visit(join(pkgDir, 'dist/nuxt/testing.js'))
-    expect(seen.size).toBeGreaterThan(1)
+    expect(files.size).toBeGreaterThan(1)
   })
 
   it('types nuxtApp.$localeFlow through the module\'s #app augmentation', () => {

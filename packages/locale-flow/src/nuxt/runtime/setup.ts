@@ -6,7 +6,7 @@ import { createLocaleStore } from '../../core/store'
 import { cookieStorage, localStorageStorage } from '../../core/storage'
 import { localeOptions } from '../../core/options'
 import { normalizeTag } from '../../core/tags'
-import type { ModuleOptions } from '../options'
+import type { LocaleFlowModuleOptions } from '../options'
 
 /** The part of the Nuxt app `setupLocaleFlow` uses; a real `NuxtApp` fits it. */
 export interface LocaleFlowNuxtApp {
@@ -36,7 +36,7 @@ function isI18n(value: unknown): value is NuxtI18n {
  */
 export function setupLocaleFlow(
   nuxtApp: LocaleFlowNuxtApp,
-  options: Partial<ModuleOptions>,
+  options: Partial<LocaleFlowModuleOptions>,
   env: { server?: boolean } = {},
 ): UseLocale | undefined {
   const i18n = nuxtApp.$i18n

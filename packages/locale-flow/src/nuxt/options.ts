@@ -1,6 +1,7 @@
-// Apart from module.ts so that locale-flow/nuxt/testing does not pull in @nuxt/schema or the #app augmentation.
+// Apart from module.ts, and under another name, so the bundled d.ts of locale-flow/nuxt/testing does not
+// resolve it through module.d.ts (which imports @nuxt/schema and augments #app). module.ts extends it as ModuleOptions.
 /** Options under `localeFlow` in `nuxt.config`. Needs `@nuxtjs/i18n`; its `localeCodes` are the available locales. */
-export interface ModuleOptions {
+export interface LocaleFlowModuleOptions {
   /**
    * `after-hydration` (default): for `no_prefix` sites, prerendered or SSR in one locale; the
    * visitor's locale is applied with `$i18n.setLocale` once the app has mounted, so hydration

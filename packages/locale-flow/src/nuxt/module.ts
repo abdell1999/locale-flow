@@ -2,9 +2,10 @@ import { addImports, addPlugin, createResolver, defineNuxtModule } from '@nuxt/k
 // Types only; @nuxt/schema comes with nuxt and is declared as an optional peer for strict installs.
 import type { NuxtModule } from '@nuxt/schema'
 import type { UseLocale } from 'locale-flow/vue'
-import type { ModuleOptions } from './options'
+import type { LocaleFlowModuleOptions } from './options'
 
-export type { ModuleOptions } from './options'
+/** Options under `localeFlow` in `nuxt.config`. Needs `@nuxtjs/i18n`; its `localeCodes` are the available locales. */
+export interface ModuleOptions extends LocaleFlowModuleOptions {}
 
 declare module '#app' {
   interface NuxtApp {

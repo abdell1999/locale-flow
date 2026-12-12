@@ -136,7 +136,7 @@ The rules:
 - Errors: `missing-key`, `extra-key` (unless `allowExtraKeys`), `empty`, `placeholder-mismatch` (`{name}`, or `$1` and `$NAME$` in Chrome files), `unreadable-file` (invalid JSON), `missing-base`, `missing-default-locale` (Chrome).
 - Placeholders are compared as sets: named `{name}` and list `{0}` in JSON files; `$1` to `$9` and `$NAME$` in Chrome files (`$1$UNIT$` is `$1` followed by `$UNIT$`).
 - Options that add errors: `plurals` (the number of `|` forms must match the base, except single-form languages) gives `plural-count`; `vueSyntax` reports an unescaped `{`, `}`, `@` or `|` for vue-i18n. Linked messages (`@:key`, `@.lower:key`, `@:(key)`) are valid and not reported. `|` is only reported when `plurals` is off.
-- Plural forms written as separate keys (`items.one`, `items.other`, and so on) may leave out a placeholder, usually the count in `one`, when another form of the same message in that locale still has it. Without a form that has it, the missing placeholder is an error.
+- Plural forms written as separate keys (`items.one`, `items.other`, and so on) may leave out a placeholder, usually the count in `one`, when another form of the same message in that locale still has it, the base has such sibling forms too, and the translation adds no placeholder the base lacks. Otherwise the placeholder mismatch is an error.
 - Single-form languages default to `zh`, `ja`, `ko`, `vi`, `th`, `id` and `ms`. Pass `plurals: { singleForm: ['zh', 'ja'] }` to use your own list.
 - Warnings: `untranslated` (same text as the base, `ignore` skips listed texts), `unknown-chrome-locale`.
 
@@ -235,12 +235,23 @@ Until the app has mounted, `useLocale().preference` is the system value on both 
 To test a component or store that reads `$localeFlow` or `useLocale()` without a Nuxt build, call `setupLocaleFlow` from `locale-flow/nuxt/testing`. It runs the plugin's logic on an object that looks like the Nuxt app and returns the same handle. Unlike the module, it does not load `@nuxt/kit` or `#app`.
 
 ```ts
+import { createApp, ref } from 'vue'
 import { setupLocaleFlow } from 'locale-flow/nuxt/testing'
 
+const hooks: Array<() => unknown> = []
+const nuxtApp = {
+  vueApp: createApp({}),
+  hook: (_name: 'app:mounted', fn: () => unknown) => void hooks.push(fn),
+  $i18n: { localeCodes: ['en', 'es'], locale: ref('en'), setLocale: async () => {} },
+}
+
 const handle = setupLocaleFlow(nuxtApp, { mode: 'after-hydration', storage: 'cookie' })
+handle?.setLocale('es')
+console.log(handle?.locale.value, handle?.preference.value)
+for (const fn of hooks) await fn() // what Nuxt does after the app has mounted
 ```
 
-`nuxtApp` needs `vueApp` and `$i18n` (`localeCodes`, `locale`, `setLocale`). Without `$i18n` it warns and returns `undefined`. The third argument, `{ server: true }`, forces the server behaviour.
+`nuxtApp` needs `vueApp`, `hook` (the client path calls `hook('app:mounted', fn)`) and `$i18n` (`localeCodes`, `locale`, `setLocale`); `ssrContext` is optional. Without `$i18n` it warns and returns `undefined`. The third argument, `{ server: true }`, forces the server behaviour.
 
 For a prefixed site, the root page can send returning visitors to their language. Put `localeRedirectScript` in the head of `/`. In pages and components, import the helpers from `locale-flow/nuxt/links`: `locale-flow/nuxt` is the module itself and loads `@nuxt/kit`, which only runs in Node.
 

@@ -50,4 +50,10 @@ describe('locale-flow check', () => {
       expect(r.stderr).toContain('Usage: locale-flow check')
     }
   })
+
+  it('accepts a repeatable --ignore-locale and --brace-placeholders', async () => {
+    const r = await run('check', fx('json'), '--base', 'en', '--plurals', '--ignore-locale', 'es', '--ignore-locale', 'zh', '--brace-placeholders')
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('0 errors')
+  })
 })

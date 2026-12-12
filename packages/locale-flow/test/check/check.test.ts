@@ -206,3 +206,47 @@ describe('CLDR plural forms without the count', () => {
     expect(pick(checkCatalogs(cats, 'chrome', { base: 'en' }), 'placeholder-mismatch')).toEqual([['fr', 'n.one', 'messages.json']])
   })
 })
+
+describe('ignoreLocales', () => {
+  const cats = {
+    en: { '': { a: 'Hi {name}' } },
+    es: { '': { a: 'Hola' } },
+    'zh-CN': { '': { a: 'x' } },
+  }
+  it('skips a listed locale, by tag or by Chrome folder name', () => {
+    expect(checkCatalogs(cats, 'json', { base: 'en' }).map((p) => p.locale)).toEqual(['es', 'zh-CN'])
+    expect(checkCatalogs(cats, 'json', { base: 'en', ignoreLocales: ['zh_CN'] }).map((p) => p.locale)).toEqual(['es'])
+    expect(checkCatalogs(cats, 'json', { base: 'en', ignoreLocales: ['ES', 'zh-cn'] })).toEqual([])
+  })
+  it('ignores an entry that names the base or the default locale (no-op, never an error)', () => {
+    const ps = checkCatalogs(cats, 'json', { base: 'en', ignoreLocales: ['en', 'es'], defaultLocale: 'es' })
+    expect(ps.map((p) => p.locale)).toEqual(['es', 'zh-CN'])
+    expect(checkCatalogs(cats, 'json', { base: 'en', ignoreLocales: ['EN'] }).map((p) => p.locale)).toEqual(['es', 'zh-CN'])
+  })
+  it('also drops unreadable-file problems and chrome locale warnings of an ignored locale', async () => {
+    const r = await checkLocales({ dir: fx('chrome'), base: 'en', ignoreLocales: ['zh', 'pt'] })
+    expect(r.problems.filter((p) => p.code === 'unknown-chrome-locale')).toEqual([])
+    const bad = await checkLocales({ dir: fx('invalid'), base: 'en', ignoreLocales: ['es'] })
+    expect(bad.problems.filter((p) => p.locale === 'es')).toEqual([])
+  })
+})
+
+describe('bracePlaceholders', () => {
+  const chrome = (en: string, es: string) => ({
+    en: { '': { a: { message: en } } },
+    es: { '': { a: { message: es } } },
+  })
+  it('reports {name} tokens that differ from the base (chrome)', () => {
+    const ps = checkCatalogs(chrome('Scale {x} by {y}', 'Escala {x}'), 'chrome', { base: 'en', bracePlaceholders: true })
+    expect(ps).toHaveLength(1)
+    expect(ps[0]).toMatchObject({ severity: 'error', code: 'placeholder-mismatch', locale: 'es', key: 'a', message: 'placeholders differ: expected {x}, {y}, got {x}' })
+  })
+  it('accepts reordered tokens and is off by default', () => {
+    expect(checkCatalogs(chrome('{x} by {y}', '{y} por {x}'), 'chrome', { base: 'en', bracePlaceholders: true })).toEqual([])
+    expect(checkCatalogs(chrome('{x}', 'nada'), 'chrome', { base: 'en' })).toEqual([])
+  })
+  it('does nothing for json and namespaced formats', () => {
+    const cats = { en: { '': { a: '{x}' } }, es: { '': { a: '{x}' } } }
+    expect(checkCatalogs(cats, 'json', { base: 'en', bracePlaceholders: true })).toEqual([])
+  })
+})

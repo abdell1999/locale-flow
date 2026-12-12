@@ -1,4 +1,4 @@
-import { parseTag } from '../core/tags'
+import { normalizeTag, parseTag } from '../core/tags'
 import { CHROME_LOCALES } from './chrome-locales'
 import type { Catalog, CheckOptions, LocaleFormat, LocaleProblem, ProblemCode } from './types'
 
@@ -167,6 +167,14 @@ function checkPair(ctx: Ctx, locale: string, file: string, key: string, baseValu
     add(ctx, 'error', 'placeholder-mismatch', locale, file, key,
       `placeholders differ: expected ${show(bp, chrome)}, got ${show(lp, chrome)}`)
   }
+  if (chrome && options.bracePlaceholders) {
+    const bb = webPlaceholders(bt)
+    const lb = webPlaceholders(t)
+    if (!sameSet(bb, lb)) {
+      add(ctx, 'error', 'placeholder-mismatch', locale, file, key,
+        `placeholders differ: expected ${show(bb, false)}, got ${show(lb, false)}`)
+    }
+  }
   const pl = pluralsOpt(options)
   if (pl.on && !chrome) {
     const expected = splitPlural(bt).length
@@ -183,6 +191,14 @@ function checkPair(ctx: Ctx, locale: string, file: string, key: string, baseValu
   }
 }
 
+/** True when `locale` is listed in `ignoreLocales` (tag or Chrome folder name). Never true for the base or `defaultLocale`. */
+export function isIgnoredLocale(locale: string, options: CheckOptions): boolean {
+  if (!options.ignoreLocales?.length) return false
+  const n = normalizeTag(locale)
+  if (n === normalizeTag(options.base) || (options.defaultLocale && n === normalizeTag(options.defaultLocale))) return false
+  return options.ignoreLocales.some((l) => normalizeTag(l) === n)
+}
+
 function problemFile(format: LocaleFormat, locale: string, file: string): string {
   if (format === 'json') return `${locale}.json`
   if (format === 'chrome') return 'messages.json'
@@ -196,7 +212,7 @@ export function checkCatalogs(
 ): LocaleProblem[] {
   const chrome = format === 'chrome'
   const ctx: Ctx = { problems: [], options, chrome }
-  const locales = Object.keys(catalogs)
+  const locales = Object.keys(catalogs).filter((l) => !isIgnoredLocale(l, options))
 
   if (chrome) {
     for (const l of locales) {

@@ -1,5 +1,5 @@
 import { readCatalogs } from './load'
-import { checkCatalogs, sortProblems } from './rules'
+import { checkCatalogs, isIgnoredLocale, sortProblems } from './rules'
 import type { CheckOptions, LocaleFormat, LocaleProblem } from './types'
 
 export { checkCatalogs } from './rules'
@@ -12,7 +12,7 @@ export async function checkLocales(
 ): Promise<{ problems: LocaleProblem[]; errors: number; warnings: number }> {
   const { dir, format, ...check } = options
   const read = await readCatalogs(dir, format)
-  const problems = sortProblems([...read.problems, ...checkCatalogs(read.catalogs, read.format, check)])
+  const problems = sortProblems([...read.problems.filter((p) => !isIgnoredLocale(p.locale, check)), ...checkCatalogs(read.catalogs, read.format, check)])
   return {
     problems,
     errors: problems.filter((p) => p.severity === 'error').length,

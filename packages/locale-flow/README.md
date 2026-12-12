@@ -148,6 +148,8 @@ The rules:
 - Options that add errors: `plurals` (the number of `|` forms must match the base, except single-form languages) gives `plural-count`; `vueSyntax` reports an unescaped `{`, `}`, `@` or `|` for vue-i18n. Linked messages (`@:key`, `@.lower:key`, `@:(key)`) are valid and not reported. `|` is only reported when `plurals` is off.
 - Plural forms written as separate keys (`items.one`, `items.other`, and so on) may leave out a placeholder, usually the count in `one`, when another form of the same message in that locale still has it, the base has such sibling forms too, and the translation adds no placeholder the base lacks. Otherwise the placeholder mismatch is an error.
 - Single-form languages default to `zh`, `ja`, `ko`, `vi`, `th`, `id` and `ms`. Pass `plurals: { singleForm: ['zh', 'ja'] }` to use your own list.
+- `ignoreLocales: ['zh']` skips those locales completely (no problems, not even unreadable files). Each entry is a tag or a Chrome folder name (`zh-CN` and `zh_CN` match the same folder, case does not matter). An entry that names `base` or `defaultLocale` is ignored, so the base is never skipped.
+- `bracePlaceholders: true` (Chrome format only) also compares the `{name}` tokens in each message with the base and reports `placeholder-mismatch`, for extensions that interpolate `{x}` themselves. Order does not matter. It has no effect on `json` and `namespaced`, which always compare `{name}`.
 - Warnings: `untranslated` (same text as the base, `ignore` skips listed texts), `unknown-chrome-locale`.
 
 ### In a test
@@ -171,7 +173,7 @@ it('translations are consistent', async () => {
 npx locale-flow check src/locales --base en --plurals --vue-syntax
 ```
 
-Options: `--format json|namespaced|chrome`, `--allow-extra`, `--plurals`, `--vue-syntax`, `--untranslated`, `--default-locale <code>`.
+Options: `--format json|namespaced|chrome`, `--allow-extra`, `--plurals`, `--vue-syntax`, `--untranslated`, `--default-locale <code>`, `--ignore-locale <code>` (repeat it for several locales), `--brace-placeholders`.
 
 Exit codes: `0` no errors (warnings are fine), `1` at least one error or an unreadable directory, `2` wrong usage.
 

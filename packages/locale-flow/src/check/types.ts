@@ -20,6 +20,10 @@ export interface CheckOptions {
   vueSyntax?: boolean
   untranslated?: boolean | { ignore?: string[] }
   defaultLocale?: string
+  /** Locales to skip entirely, as tags (`zh-CN`) or Chrome folder names (`zh_CN`). Entries naming `base` or `defaultLocale` are ignored. */
+  ignoreLocales?: string[]
+  /** Chrome format only: also compare the `{name}` tokens of each message against the base. Other formats ignore it. */
+  bracePlaceholders?: boolean
 }
 
 export type Catalog = Record<string, unknown>

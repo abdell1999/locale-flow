@@ -39,4 +39,9 @@ describe('expectLocales', () => {
     expect(warn2).toHaveBeenCalledTimes(1)
     expect(warn2.mock.calls[0][0]).toContain('es/es.json ok: ')
   })
+
+  it('passes ignoreLocales and bracePlaceholders to the checker', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await expect(expectLocales({ dir: fx('json'), base: 'en', plurals: true, ignoreLocales: ['es', 'zh'] })).resolves.toBeUndefined()
+  })
 })

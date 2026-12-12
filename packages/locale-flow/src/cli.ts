@@ -4,7 +4,7 @@ import { checkLocales } from './check'
 import type { LocaleFormat, LocaleProblem } from './check'
 
 const USAGE =
-  'Usage: locale-flow check <dir> --base <code> [--format json|namespaced|chrome] [--allow-extra] [--plurals] [--vue-syntax] [--untranslated] [--default-locale <code>]'
+  'Usage: locale-flow check <dir> --base <code> [--format json|namespaced|chrome] [--allow-extra] [--plurals] [--vue-syntax] [--untranslated] [--default-locale <code>] [--ignore-locale <code>]... [--brace-placeholders]'
 
 function usageError(message?: string): number {
   if (message) console.error(message)
@@ -32,6 +32,8 @@ async function main(argv: string[]): Promise<number> {
         'vue-syntax': { type: 'boolean' },
         untranslated: { type: 'boolean' },
         'default-locale': { type: 'string' },
+        'ignore-locale': { type: 'string', multiple: true },
+        'brace-placeholders': { type: 'boolean' },
       },
     })
   } catch (e) {
@@ -55,6 +57,8 @@ async function main(argv: string[]): Promise<number> {
     vueSyntax: v['vue-syntax'],
     untranslated: v.untranslated,
     defaultLocale: v['default-locale'],
+    ignoreLocales: v['ignore-locale'],
+    bracePlaceholders: v['brace-placeholders'],
   })
 
   const byLocale = new Map<string, LocaleProblem[]>()

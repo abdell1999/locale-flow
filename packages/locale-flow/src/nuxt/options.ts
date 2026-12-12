@@ -5,7 +5,8 @@ export interface LocaleFlowModuleOptions {
   /**
    * `after-hydration` (default): for `no_prefix` sites, prerendered or SSR in one locale; the
    * visitor's locale is applied with `$i18n.setLocale` once the app has mounted, so hydration
-   * matches the HTML. `prefix`: for `prefix` / `prefix_except_default`; the URL decides the
+   * matches the HTML. Pages Nuxt did not server-render (`ssr: false`) get it before mount instead,
+   * and routes with `definePageMeta({ localeFlow: { pinned: true } })` are left to the page. `prefix`: for `prefix` / `prefix_except_default`; the URL decides the
    * locale and the module only saves the visitor's later changes (read them back with
    * `localeRedirectScript` on the root page).
    */

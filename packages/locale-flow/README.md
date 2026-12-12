@@ -242,9 +242,26 @@ On the server `$localeFlow` is read-only: `locale` follows what `@nuxtjs/i18n` r
 
 In `after-hydration` mode, `@nuxtjs/i18n` has `detectBrowserLanguage` on unless you turn it off, and then two detectors pick the language. In dev the module logs a warning when it is on. Set `i18n: { detectBrowserLanguage: false }` and let locale-flow decide.
 
-Until the app has mounted, `useLocale().preference` is the system value on both the server and the client, so a settings control rendered from it hydrates without a mismatch. After mounting it shows the saved choice.
+Until the app has mounted, `useLocale().preference` is the system value on both the server and the client, so a settings control rendered from it hydrates without a mismatch. After mounting it shows the saved choice. In an app without server rendering (see below) there is nothing to hydrate, so it shows the saved choice from the first render.
 
 **`after-hydration`** (default) is for `no_prefix` sites that are prerendered or rendered in one language. The HTML is built in that language. Once the app has mounted, the module reads the saved choice or the browser languages and calls `$i18n.setLocale`, so hydration still matches the HTML.
+
+*Without server rendering.* When Nuxt did not render the page on the server (`ssr: false`, a route rule with `ssr: false`, or the SPA fallback page), there is no hydration to protect. Nuxt marks these pages with `payload.serverRendered: false`, and in `after-hydration` mode the module then applies the saved choice or the browser language at `app:created`. Nuxt waits for that hook before it mounts the app, and `$i18n.setLocale` has loaded the messages by then, so the first paint is already in the user's language, with no flash of the default one. The module also sets `<html lang dir>` at that point and keeps it in step with later changes, until something else (your `useHead`, for example) writes a different value; from then on the app owns it. Server-rendered and prerendered pages behave as before.
+
+*Pages that fix their own language.* Some pages take their language from the URL, for example SEO landing pages in each language, and set it themselves. Mark them in the page:
+
+```ts
+// pages/convert/[pair].vue
+definePageMeta({ localeFlow: { pinned: true } })
+```
+
+On a pinned route, in `after-hydration` mode:
+
+- The module does not call `$i18n.setLocale`, on load or on navigation, and does not save changes of `$i18n.locale`, so the locale the page sets is never taken as the user's choice. `useLocale().locale` follows `$i18n` there.
+- `useLocale().setLocale(code)` still saves the choice and updates `preference`, but it does not switch the page and does not navigate. If the page has a version in the chosen language, navigate to it yourself. A switcher on a pinned page has to call `useLocale().setLocale`: a direct `$i18n.setLocale` there changes the text but is not saved.
+- Going to a route without the flag applies the saved choice or the browser language, as on any other route.
+
+`prefix` mode ignores the flag: there the URL always decides and the route's locale is saved.
 
 **`prefix`** is for `prefix` and `prefix_except_default`. The URL decides the language. In this mode `useLocale().setLocale()` only saves the choice. A language switcher should navigate with `switchLocalePath` from `@nuxtjs/i18n`; the module then saves the locale of the route you land on.
 
@@ -271,7 +288,7 @@ for (const fn of hooks) await fn() // what Nuxt does after the app has mounted
 
 If the code under test calls `useNuxtApp()`, mock it to return this `nuxtApp` object.
 
-`nuxtApp` needs `vueApp`, `hook` (the client path calls `hook('app:mounted', fn)`) and `$i18n` (`localeCodes`, `locale`, `setLocale`); `ssrContext` is optional. Without `$i18n` it warns and returns `undefined`. The third argument, `{ server: true }`, forces the server behaviour.
+`nuxtApp` needs `vueApp`, `hook` (the client path calls `hook('app:mounted', fn)`, or `hook('app:created', fn)` when `payload.serverRendered` is `false`) and `$i18n` (`localeCodes`, `locale`, `setLocale`). `ssrContext`, `payload` and `$router` (an object with a `currentRoute` ref, for pinned routes) are optional. Without `$i18n` it warns and returns `undefined`. The third argument, `{ server: true }`, forces the server behaviour.
 
 For a prefixed site, the root page can send returning visitors to their language. Put `localeRedirectScript` in the head of `/`. In pages and components, import the helpers from `locale-flow/nuxt/links`: `locale-flow/nuxt` is the module itself and loads `@nuxt/kit`, which only runs in Node.
 

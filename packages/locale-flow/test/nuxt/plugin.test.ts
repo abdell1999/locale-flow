@@ -299,3 +299,18 @@ describe('fix wave: nuxt preference and hydration', () => {
     expect(server.api.systemValue).toBe('auto')
   })
 })
+
+describe('nuxt runtime plugin, nuxtApp.$localeFlow', () => {
+  it('setup() provides localeFlow, the useLocale() handle', () => {
+    const nuxtApp = {
+      vueApp: createApp({}),
+      $i18n: { localeCodes: ['es', 'en'], locale: ref('es'), setLocale: vi.fn() },
+      hook: () => {},
+    }
+    const result = (plugin as unknown as { setup(app: unknown): unknown }).setup(nuxtApp) as {
+      provide?: { localeFlow?: UseLocale }
+    }
+    expect(typeof result.provide?.localeFlow?.setLocale).toBe('function')
+    expect(result.provide?.localeFlow?.locale.value).toBe('es')
+  })
+})

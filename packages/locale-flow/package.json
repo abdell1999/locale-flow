@@ -46,6 +46,10 @@
       "types": "./dist/nuxt/links.d.ts",
       "import": "./dist/nuxt/links.js"
     },
+    "./nuxt/testing": {
+      "types": "./dist/nuxt/testing.d.ts",
+      "import": "./dist/nuxt/testing.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

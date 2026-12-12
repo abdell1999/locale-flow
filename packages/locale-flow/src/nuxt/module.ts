@@ -1,33 +1,22 @@
 import { addImports, addPlugin, createResolver, defineNuxtModule } from '@nuxt/kit'
 // Types only; @nuxt/schema comes with nuxt and is declared as an optional peer for strict installs.
 import type { NuxtModule } from '@nuxt/schema'
+import type { UseLocale } from 'locale-flow/vue'
+import type { ModuleOptions } from './options'
+
+export type { ModuleOptions } from './options'
+
+declare module '#app' {
+  interface NuxtApp {
+    /** Provided by the locale-flow runtime plugin: the same handle `useLocale()` returns. */
+    $localeFlow: UseLocale
+  }
+}
 
 // Also importable from `locale-flow/nuxt/links`, which is what app code (pages, components) should use:
 // this entry imports @nuxt/kit, which is Node-only.
 export { alternateLinks, localeRedirectScript } from './links'
 export type { AlternateLink, AlternateLinksOptions, LocaleRedirectScriptOptions } from './links'
-
-/** Options under `localeFlow` in `nuxt.config`. Needs `@nuxtjs/i18n`; its `localeCodes` are the available locales. */
-export interface ModuleOptions {
-  /**
-   * `after-hydration` (default): for `no_prefix` sites, prerendered or SSR in one locale; the
-   * visitor's locale is applied with `$i18n.setLocale` once the app has mounted, so hydration
-   * matches the HTML. `prefix`: for `prefix` / `prefix_except_default`; the URL decides the
-   * locale and the module only saves the visitor's later changes (read them back with
-   * `localeRedirectScript` on the root page).
-   */
-  mode: 'after-hydration' | 'prefix'
-  /** Default `'cookie'`. */
-  storage: 'cookie' | 'localStorage'
-  /** Cookie name or localStorage key. Default `'locale-flow'`. */
-  key: string
-  /** Default `'en'`. */
-  fallback?: string
-  /** Saved value meaning "follow the system". Default `'system'`. */
-  systemValue?: string
-  aliases?: Record<string, string>
-  cookie?: { maxAge?: number; path?: string; sameSite?: 'lax' | 'strict' | 'none' }
-}
 
 const nuxtModule: NuxtModule<ModuleOptions> = defineNuxtModule<ModuleOptions>({
   meta: { name: 'locale-flow', configKey: 'localeFlow' },

@@ -1,12 +1,8 @@
 // Just what the runtime plugin uses from Nuxt; the app's own generated types take over there.
 declare module '#app' {
-  import type { App } from 'vue'
-  export interface LocaleFlowNuxtApp {
-    vueApp: App
-    $i18n?: unknown
-    ssrContext?: unknown
-    hook(name: 'app:mounted', fn: () => unknown): unknown
-  }
+  export type LocaleFlowNuxtApp = import('./runtime/setup').LocaleFlowNuxtApp
+  /** Augmented by module.ts with `$localeFlow`, as in a real Nuxt app. */
+  export interface NuxtApp {}
   export interface LocaleFlowNuxtPlugin<T> {
     name?: string
     dependsOn?: string[]

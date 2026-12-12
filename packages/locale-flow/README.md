@@ -246,7 +246,9 @@ Until the app has mounted, `useLocale().preference` is the system value on both 
 
 **`after-hydration`** (default) is for `no_prefix` sites that are prerendered or rendered in one language. The HTML is built in that language. Once the app has mounted, the module reads the saved choice or the browser languages and calls `$i18n.setLocale`, so hydration still matches the HTML.
 
-*Without server rendering.* When Nuxt did not render the page on the server (`ssr: false`, a route rule with `ssr: false`, or the SPA fallback page), there is no hydration to protect. Nuxt marks these pages with `payload.serverRendered: false`, and in `after-hydration` mode the module then applies the saved choice or the browser language at `app:created`. Nuxt waits for that hook before it mounts the app, and `$i18n.setLocale` has loaded the messages by then, so the first paint is already in the user's language, with no flash of the default one. The module also sets `<html lang dir>` at that point and keeps it in step with later changes, until something else (your `useHead`, for example) writes a different value; from then on the app owns it. Server-rendered and prerendered pages behave as before.
+*Without server rendering.* When Nuxt did not render the page on the server (`ssr: false`, a route rule with `ssr: false`, or the SPA fallback page), there is no hydration to protect. Nuxt marks these pages with `payload.serverRendered: false`, and in `after-hydration` mode the module then applies the saved choice or the browser language at `app:created`. Nuxt waits for that hook before it mounts the app, and `$i18n.setLocale` has loaded the messages by then, so the first paint is already in the user's language, with no flash of the default one. If the messages take more than 3 seconds, the app mounts in the locale `$i18n` already has and switches when they arrive, so a hung request does not leave a blank page. Server-rendered and prerendered pages behave as before.
+
+In this case the module also sets `<html lang dir>`. On routes that are not pinned it writes `lang` for the locale on screen whenever the attribute is missing or still holds the module's own value, so after a page's head removes it (a pinned page unmounting, for example) it is written again. If your app writes a different `lang` (with `useHead`, for example), yours stays. `dir`, while it is missing or still the module's, follows whatever `lang` is, the module's or yours (`rtl` for ar, he, fa, ur).
 
 *Pages that fix their own language.* Some pages take their language from the URL, for example SEO landing pages in each language, and set it themselves. Mark them in the page:
 
@@ -260,6 +262,8 @@ On a pinned route, in `after-hydration` mode:
 - The module does not call `$i18n.setLocale`, on load or on navigation, and does not save changes of `$i18n.locale`, so the locale the page sets is never taken as the user's choice. `useLocale().locale` follows `$i18n` there.
 - `useLocale().setLocale(code)` still saves the choice and updates `preference`, but it does not switch the page and does not navigate. If the page has a version in the chosen language, navigate to it yourself. A switcher on a pinned page has to call `useLocale().setLocale`: a direct `$i18n.setLocale` there changes the text but is not saved.
 - Going to a route without the flag applies the saved choice or the browser language, as on any other route.
+
+Set the page's locale in the page itself (its `<script setup>` or a composable it calls), not in route middleware or a navigation guard. The module checks a locale change against the route already committed, so a change made in a guard, before the pinned route is current, counts as the user's choice and is saved.
 
 `prefix` mode ignores the flag: there the URL always decides and the route's locale is saved.
 

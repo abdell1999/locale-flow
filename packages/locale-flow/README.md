@@ -78,7 +78,7 @@ await store.ready     // the saved value has been read; never rejects
 - `subscribe(listener)` returns an unsubscribe function. `onChange` receives the same states. If a listener calls `setLocale`, the newer state reaches every listener and the older one is not delivered again, so everyone ends on the latest state.
 - `setLocale(value)` accepts an entry of `available` or the system value; anything else throws a `RangeError` right away, before any promise exists. The state changes at once; the returned promise resolves when the storage write has finished, and never rejects (a failed write still resolves), so you can `await` it before closing a popup or reloading. The `setLocale` of the Vue, Nuxt, React and Angular adapters returns the same promise. If it runs before `ready` resolves, the user's choice wins over the late storage read. With an async storage, the store ignores the echo of its own writes that are still in flight, so the last `setLocale` wins even when the storage reports the older value late.
 - `available` is a frozen copy of the list you passed; changing your array later has no effect. `systemValue` is the value meaning "follow the browser" (`'system'` unless you set another), handy for the "Automatic" entry of a picker. `localeOptions(available)` gives `{ code, name }[]` for a language picker, each language named in its own language (`names` overrides a name).
-- `documentLang` (on by default) sets `<html lang>` and `dir` (`rtl` for `ar`, `he`, `fa`, `ur`). Pass `false` to leave the document alone.
+- `documentLang` (on by default) sets `<html lang>` and `dir` (`rtl` for `ar`, `he`, `fa`, `ur`). Pass `false` to leave the document alone. With an async storage the document is left as it is until the saved choice has been read (or the read fails), so it never shows the browser's language first.
 - `destroy()` stops watching the storage.
 
 If the storage throws or rejects (Safari private mode, cookies disabled), the store still picks a locale, `ready` still resolves and `setLocale` still updates the state.
@@ -130,6 +130,8 @@ If the settings object may not exist yet, pass `defaults`. The first save then w
 ```ts
 fieldStorage(json, 'lang', { defaults: { theme: 'dark' } })
 ```
+
+`fieldStorage` reads the object, changes the field and writes the whole object back. If another part of your app writes the same object at the same moment, one of the two writes can be lost. When that can happen, write your own storage on top of the code that already saves your settings.
 
 ## Checking translation files
 

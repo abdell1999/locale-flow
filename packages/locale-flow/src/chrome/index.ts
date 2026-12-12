@@ -124,7 +124,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 type LoadResult = { messages: ChromeMessages | null; error?: unknown }
 
-function relayTimeout(options: Pick<LoadMessagesOptions, 'timeout'>): number {
+function timeoutOf(options: Pick<LoadMessagesOptions, 'timeout'>): number {
   return typeof options.timeout === 'number' && options.timeout >= 0 ? options.timeout : DEFAULT_RELAY_TIMEOUT
 }
 
@@ -140,7 +140,7 @@ async function loadMessagesResult(
     const api = extensionApi(options.api)
     let data: unknown
     if (context === 'content') {
-      const timeout = relayTimeout(options)
+      const timeout = timeoutOf(options)
       const reply = await withTimeout(Promise.resolve(api.runtime.sendMessage({ type: MESSAGE_TYPE, locale: folder })), timeout)
       if (isObject(reply) && reply.type === REPLY_TYPE) {
         if (typeof reply.error === 'string' && reply.error) return { messages: null, error: new Error(reply.error) }
@@ -173,7 +173,7 @@ function reportError(options: LoadMessagesOptions, info: LocaleLoadError): void 
  * batch type (other reply or rejected `sendMessage`), one 0.1.0 request per folder with the time left.
  */
 async function relayBatch(folders: string[], options: Pick<LoadMessagesOptions, 'api' | 'timeout'>): Promise<Map<string, LoadResult>> {
-  const timeout = relayTimeout(options)
+  const timeout = timeoutOf(options)
   const started = Date.now()
   const results = new Map<string, LoadResult>()
   try {
@@ -392,7 +392,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
     documentLang: context === 'page',
   })
 
-  const remember = context === 'page' && rememberLocale !== false
+  const remember = context === 'page' && rememberLocale !== false && typeof document !== 'undefined'
   if (remember) {
     // First guess for <html lang dir>: the entry of `available` equal (normalized) to the remembered one.
     const guess = normalizeTag(readLastLocale() ?? '')

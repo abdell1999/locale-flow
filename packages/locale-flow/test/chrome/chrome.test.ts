@@ -79,6 +79,12 @@ beforeEach(() => {
     return new Response(JSON.stringify(files[locale]), { status: 200 })
   })
   vi.stubGlobal('fetch', fetchMock)
+  // Node's own `localStorage` global shadows happy-dom's and warns when read; page locales read it.
+  const stored = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => stored.get(k) ?? null,
+    setItem: (k: string, v: string) => void stored.set(k, String(v)),
+  })
   document.documentElement.lang = 'xx'
 })
 
@@ -561,11 +567,22 @@ describe('relay batch', () => {
       return new Promise(() => {})
     })
     const onError = vi.fn()
-    const started = Date.now()
-    const result = await loadMessagesBatch(['fr', 'en'], 'content', { timeout: 80, onError })
-    const elapsed = Date.now() - started
-    expect(result).toEqual({ fr: null, en: null })
-    expect(elapsed).toBeLessThan(130)
+    vi.useFakeTimers()
+    try {
+      let settled = false
+      const pending = loadMessagesBatch(['fr', 'en'], 'content', { timeout: 80, onError }).then((r) => {
+        settled = true
+        return r
+      })
+      // 30 ms for the dropped batch, then the 0.1.0 requests get the 50 ms left, not a fresh 80.
+      await vi.advanceTimersByTimeAsync(79)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toBe(true)
+      expect(await pending).toEqual({ fr: null, en: null })
+    } finally {
+      vi.useRealTimers()
+    }
     expect(sendMessage).toHaveBeenCalledTimes(3)
     expect(onError).toHaveBeenCalledTimes(2)
     expect(onError.mock.calls.map((c) => c[0].error.message)).toEqual(['relay timeout', 'relay timeout'])

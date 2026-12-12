@@ -274,6 +274,16 @@ describe('createLocaleStore documentLang', () => {
     expect(document.documentElement.getAttribute('dir')).toBe('ltr')
   })
 
+  it('setLocale while the read is pending sets <html lang> even when the state does not change', async () => {
+    const { storage } = delayedStorage(null, 20)
+    const store = createLocaleStore({ available: ['en', 'ar'], preferences: () => ['ar'], storage })
+    expect(document.documentElement.hasAttribute('lang')).toBe(false)
+    expect(store.getState()).toEqual({ locale: 'ar', preference: 'system' })
+    await store.setLocale('system')
+    expect(document.documentElement.getAttribute('lang')).toBe('ar')
+    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
+  })
+
   it('async storage with nothing saved: <html> gets the computed locale after ready', async () => {
     const { storage } = delayedStorage(null, 10)
     const store = createLocaleStore({ available: ['en', 'ar'], preferences: () => ['ar'], storage })

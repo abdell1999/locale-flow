@@ -127,9 +127,13 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   }
 
   /** Recompute from a saved value (an available entry, or anything else = no saved choice). */
-  const applySaved = (value: unknown) => {
+  const applySaved = (value: unknown, forceDoc = false) => {
     const next = compute(findAvailable(value))
-    if (next.locale === state.locale && next.preference === state.preference) return
+    if (next.locale === state.locale && next.preference === state.preference) {
+      // The document was left alone while the read was pending: an explicit choice brings it up to date.
+      if (forceDoc) applyDoc(state.locale)
+      return
+    }
     state = next
     applyDoc(state.locale)
     notify()
@@ -138,6 +142,8 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   // Set once the user (or another tab) has chosen; a late initial read must not override it.
   let overridden = false
   let destroyed = false
+  // True from creation with an async read until it settles.
+  let reading = pendingRead !== undefined
   // Writes of the store still in flight (sync, or async until `set` settles). While any is,
   // `watch` reports are the store's own echo and are ignored: the last `setLocale` wins.
   let writing = 0
@@ -178,10 +184,12 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
   const ready: Promise<LocaleState> = (pendingRead === undefined ? Promise.resolve() : Promise.resolve(pendingRead))
     .then(
       (value) => {
+        reading = false
         if (pendingRead !== undefined && !overridden && !destroyed) applySaved(value)
       },
       () => {
         // ignore: unreadable storage means no saved choice
+        reading = false
       },
     )
     .then(() => {
@@ -201,7 +209,7 @@ export function createLocaleStore(options: LocaleStoreOptions): LocaleStore {
       if (stored === undefined) throw new RangeError(`[locale-flow] Unknown locale: ${String(value)}`)
       overridden = true
       const written = write(stored)
-      applySaved(stored)
+      applySaved(stored, reading)
       return written
     },
     subscribe(listener) {

@@ -421,6 +421,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
   let token = 0
   let synced: LocaleState | undefined
   let current: Promise<void> = Promise.resolve()
+  let settled = false
 
   /** Catalogs for these locales; the ones not cached yet are loaded with a single `loadMessagesBatch`. */
   const load = (locales: string[]): Promise<(Catalog | null)[]> => {
@@ -475,6 +476,7 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
 
   const ready: Promise<void> = store.ready
     .then(() => {
+      settled = true
       const state = store.getState()
       if (remember) settle(state)
       if (state !== synced) current = sync(state)
@@ -510,6 +512,8 @@ export function createExtensionLocale(options: ExtensionLocaleOptions): Extensio
       const written = store.setLocale(value)
       // An unchanged state notifies nobody; before `ready` the current state may not be synced yet.
       const state = store.getState()
+      // Before the first read settles the remembered guess may still be on <html>: bring it up to date now.
+      if (remember && !settled) settle(state)
       if (state !== synced) current = sync(state)
       return Promise.all([written, current]).then(
         () => undefined,

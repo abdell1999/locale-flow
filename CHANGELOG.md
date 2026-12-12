@@ -2,7 +2,7 @@
 
 ## 0.1.2 — 2026-12-12
 
-- `setLocale` returns a promise that resolves when the choice is saved, and never rejects. It does the same in the Vue, Nuxt, React and Angular adapters. If you wrote your own `UseLocale` or `LocaleService` whose `setLocale` returns `void`, TypeScript now asks for a `Promise<void>`. If your lint uses `no-floating-promises`, calls that do not `await` it may be reported.
+- `setLocale` returns a promise that resolves when the choice is saved, and never rejects. It does the same in the Vue, Nuxt, React and Angular adapters. If you wrote your own `UseLocale` or `LocaleService` whose `setLocale` returns `void`, TypeScript now asks for a `Promise<void>`. If your lint uses `no-floating-promises`, calls that do not `await` it may be reported. A concise arrow that returns `setLocale`'s result, for example React `useEffect(() => setLocale('es'), [])`, now returns a Promise; wrap the call in braces: `useEffect(() => { setLocale('es') }, [])`.
 - Extensions: `createExtensionLocale` returns `setLocale(value)`. It resolves once the choice is saved and the messages of the new locale have loaded or failed. A call overtaken by a newer one still resolves, after its own messages load.
 - Extensions: `extensionStorage(key, area, api, { clearValue })`. Saving `clearValue` removes the key instead of writing it, for apps that store "automatic" as no saved value.
 - Core: with an async storage, `<html lang dir>` is left as it is until the saved choice has been read, so the page no longer shows the browser's language first. The remembered last locale on extension pages still applies early.

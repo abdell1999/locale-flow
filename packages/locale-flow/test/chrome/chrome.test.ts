@@ -692,6 +692,18 @@ describe('remembered locale for <html lang>', () => {
     expect(localStorage.getItem(KEY)).toBe('en')
   })
 
+  it('setLocale while the read is pending updates <html> and the remembered locale before it resolves', async () => {
+    stubBrowser()
+    localStorage.setItem(KEY, 'ar')
+    const loc = createExtensionLocale({ available: ['en', 'es', 'ar'], storage: lateStorage('') })
+    expect(document.documentElement.lang).toBe('ar')
+    // 'system' keeps the state computed from the browser ('en'): nothing changes in the store.
+    await loc.setLocale('system')
+    expect(document.documentElement.lang).toBe('en')
+    expect(document.documentElement.dir).toBe('ltr')
+    expect(localStorage.getItem(KEY)).toBe('en')
+  })
+
   it('ignores a remembered locale that is not available, or a localStorage that throws', async () => {
     stubBrowser()
     localStorage.setItem(KEY, 'de')

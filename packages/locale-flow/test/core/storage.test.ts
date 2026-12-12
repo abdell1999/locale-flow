@@ -3,6 +3,7 @@ import { Window } from 'happy-dom'
 import {
   cookieStorage, extensionStorage, fieldStorage, localStorageStorage, memoryStorage,
 } from '../../src/core/storage'
+import { createLocaleStore } from '../../src/core/store'
 
 const g = globalThis as any
 
@@ -186,6 +187,91 @@ describe('extensionStorage', () => {
     const s = extensionStorage('lang')
     expect(await s.get()).toBeNull()
     await expect(Promise.resolve(s.set('es'))).resolves.toBeUndefined()
+  })
+
+  describe('clearValue', () => {
+    function fakeApi(removeImpl?: () => Promise<void>) {
+      const data: Record<string, unknown> = {}
+      const listeners = new Set<(c: any, area: string) => void>()
+      const removed: string[] = []
+      const api = {
+        storage: {
+          local: {
+            get: async (k: string) => (k in data ? { [k]: data[k] } : {}),
+            set: async (o: Record<string, unknown>) => {
+              for (const [k, v] of Object.entries(o)) {
+                const oldValue = data[k]
+                data[k] = v
+                listeners.forEach((l) => l({ [k]: { oldValue, newValue: v } }, 'local'))
+              }
+            },
+            remove: async (k: string) => {
+              removed.push(k)
+              if (removeImpl) await removeImpl()
+              const oldValue = data[k]
+              delete data[k]
+              listeners.forEach((l) => l({ [k]: { oldValue } }, 'local'))
+            },
+          },
+          onChanged: {
+            addListener: (l: any) => listeners.add(l),
+            removeListener: (l: any) => listeners.delete(l),
+          },
+        },
+      }
+      return { api, data, removed }
+    }
+
+    it('removes the key instead of writing the clear value', async () => {
+      const { api, data, removed } = fakeApi()
+      const s = extensionStorage('k', 'local', api, { clearValue: 'browser' })
+      await s.set('es')
+      expect(data).toEqual({ k: 'es' })
+      await s.set('browser')
+      expect(data).toEqual({})
+      expect(removed).toEqual(['k'])
+      expect(await s.get()).toBeNull()
+    })
+    it('watch emits undefined when the key is removed', async () => {
+      const { api } = fakeApi()
+      const s = extensionStorage('k', 'local', api, { clearValue: 'browser' })
+      await s.set('es')
+      const seen: unknown[] = []
+      s.watch!((v) => seen.push(v))
+      await s.set('browser')
+      expect(seen).toEqual([undefined])
+    })
+    it('ignores a failing remove', async () => {
+      const { api } = fakeApi(async () => { throw new Error('x') })
+      const s = extensionStorage('k', 'local', api, { clearValue: 'browser' })
+      await expect(Promise.resolve(s.set('browser'))).resolves.toBeUndefined()
+    })
+    it('without clearValue the value is written as before', async () => {
+      const { api, data, removed } = fakeApi()
+      await extensionStorage('k', 'local', api).set('browser')
+      expect(data).toEqual({ k: 'browser' })
+      expect(removed).toEqual([])
+    })
+    it('a store with systemValue removes the key for automatic and writes other languages', async () => {
+      const { api, data } = fakeApi()
+      const store = createLocaleStore({
+        available: ['en', 'es'],
+        systemValue: 'browser',
+        storage: extensionStorage('k', 'local', api, { clearValue: 'browser' }),
+      })
+      await store.ready
+      store.setLocale('es')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(data).toEqual({ k: 'es' })
+      store.setLocale('browser')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(data).toEqual({})
+      expect(store.getState().preference).toBe('browser')
+      store.setLocale('en')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(data).toEqual({ k: 'en' })
+      store.destroy()
+    })
   })
 })
 

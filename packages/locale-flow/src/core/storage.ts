@@ -85,11 +85,17 @@ export function cookieStorage(
   }
 }
 
-/** Extension storage (`local` or `sync`). `api` (e.g. WXT's `browser`) replaces the `browser`/`chrome` globals. */
+/**
+ * Extension storage (`local` or `sync`). `api` (e.g. WXT's `browser`) replaces the `browser`/`chrome` globals.
+ *
+ * With `options.clearValue`, `set(clearValue)` removes the key instead of writing it, so an app that
+ * stores "automatic" as an absent key can use `systemValue` as `clearValue`. A failing remove is ignored.
+ */
 export function extensionStorage<T = string>(
   key: string,
   area: 'local' | 'sync' = 'local',
   api?: unknown,
+  options?: { clearValue?: T },
 ): LocaleStorage<T> {
   return {
     async get() {
@@ -103,7 +109,9 @@ export function extensionStorage<T = string>(
     },
     async set(value) {
       try {
-        await extensionApi(api).storage[area].set({ [key]: value })
+        const areaApi = extensionApi(api).storage[area]
+        if (options && 'clearValue' in options && value === options.clearValue) await areaApi.remove(key)
+        else await areaApi.set({ [key]: value })
       } catch {
         // ignore
       }

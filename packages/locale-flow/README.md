@@ -90,9 +90,19 @@ If the storage throws or rejects (Safari private mode, cookies disabled), the st
 | `localStorageStorage(key)` | Follows changes from other tabs |
 | `cookieStorage(name, { maxAge, path, sameSite })` | One year, `Path=/`, `SameSite=Lax` by default |
 | `memoryStorage(initial?)` | Default when you pass none; handy in tests |
-| `extensionStorage(key, 'local' \| 'sync', api?)` | `chrome.storage` or `browser.storage`; follows changes |
+| `extensionStorage(key, 'local' \| 'sync', api?, { clearValue }?)` | `chrome.storage` or `browser.storage`; follows changes. With `clearValue`, saving that value removes the key |
 | `fieldStorage(storage, field, { defaults })` | One string field of an object storage |
 | your own | Any `{ get, set, watch? }`, sync or async |
+
+If your extension stores "automatic" as an absent key, pass your `systemValue` as `clearValue`: choosing it removes the key (and `watch` reports `undefined`, which means automatic again), and any other language is written as usual.
+
+```ts
+createLocaleStore({
+  available: ['en', 'es'],
+  systemValue: 'browser',
+  storage: extensionStorage('locale', 'local', undefined, { clearValue: 'browser' }),
+})
+```
 
 ### Keeping an existing key and `'auto'`
 

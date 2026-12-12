@@ -3,6 +3,8 @@ declare module '#app' {
   export type LocaleFlowNuxtApp = import('./runtime/setup').LocaleFlowNuxtApp
   /** Augmented by module.ts with `$localeFlow`, as in a real Nuxt app. */
   export interface NuxtApp {}
+  /** Augmented by module.ts with `localeFlow`, as Nuxt's own PageMeta is. */
+  export interface PageMeta {}
   export interface LocaleFlowNuxtPlugin<T> {
     name?: string
     dependsOn?: string[]

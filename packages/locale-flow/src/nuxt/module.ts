@@ -12,6 +12,14 @@ declare module '#app' {
     /** Provided by the locale-flow runtime plugin: the same handle `useLocale()` returns. */
     $localeFlow: UseLocale
   }
+  interface PageMeta {
+    /**
+     * `pinned: true`: the page sets its own locale (for example from the URL). In after-hydration
+     * mode the module neither switches the locale there nor saves the page's locale as the user's
+     * choice; `useLocale().setLocale` still saves, and the choice applies once the user leaves.
+     */
+    localeFlow?: { pinned?: boolean }
+  }
 }
 
 // Also importable from `locale-flow/nuxt/links`, which is what app code (pages, components) should use:

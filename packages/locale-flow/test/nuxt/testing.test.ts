@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'v
 import { createApp, ref } from 'vue'
 import { setupLocaleFlow } from 'locale-flow/nuxt/testing'
 import type { UseLocale } from 'locale-flow/vue'
-import type { NuxtApp } from '#app'
+import type { NuxtApp, PageMeta } from '#app'
 
 // Paths, not URLs: happy-dom's URL is not Node's.
 const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -116,5 +116,28 @@ describe('locale-flow/nuxt/testing', () => {
 
   it('types nuxtApp.$localeFlow through the module\'s #app augmentation', () => {
     expectTypeOf<NuxtApp['$localeFlow']>().toEqualTypeOf<UseLocale>()
+  })
+
+  it('types definePageMeta({ localeFlow: { pinned } }) through the module\'s PageMeta augmentation', () => {
+    expectTypeOf<PageMeta['localeFlow']>().toEqualTypeOf<{ pinned?: boolean } | undefined>()
+  })
+
+  it('lands on a pinned route without switching, and applies before mount when not server-rendered', async () => {
+    setLanguages(['en-US'])
+    const pinnedApp = { ...fakeApp(), $router: { currentRoute: ref({ path: '/en', meta: { localeFlow: { pinned: true } } }) } }
+    setupLocaleFlow(pinnedApp, { storage: 'localStorage', key: 'lf' }, { server: false })
+    for (const cb of mounted) await cb()
+    expect(pinnedApp.$i18n.setLocale).not.toHaveBeenCalled()
+
+    mounted = []
+    const created: Array<() => unknown> = []
+    const spaApp = {
+      ...fakeApp(),
+      payload: { serverRendered: false },
+      hook: (n: string, cb: () => unknown) => void (n === 'app:created' ? created : mounted).push(cb),
+    }
+    setupLocaleFlow(spaApp, { storage: 'localStorage', key: 'lf' }, { server: false })
+    for (const cb of created) await cb()
+    expect(spaApp.$i18n.setLocale).toHaveBeenCalledWith('en')
   })
 })

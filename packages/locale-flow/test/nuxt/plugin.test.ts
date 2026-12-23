@@ -471,6 +471,30 @@ describe('after-hydration in an app that was not server-rendered (ssr: false)', 
     }
   })
 
+  // With `ssr: false` for the whole app Nuxt leaves out the plugin that reads the payload, so
+  // `serverRendered` never reaches the client and only the page itself tells.
+  it("reads it from the page's __NUXT_DATA__ when the payload does not say", async () => {
+    for (const ssr of ['false', 'true']) {
+      clearCookies()
+      document.documentElement.setAttribute('lang', 'es')
+      const data = document.createElement('script')
+      data.id = '__NUXT_DATA__'
+      data.type = 'application/json'
+      data.dataset.ssr = ssr
+      document.body.append(data)
+      try {
+        const t = setup()
+        await t.created()
+        expect(t.locale.value, `data-ssr="${ssr}"`).toBe(ssr === 'false' ? 'en' : 'es')
+        expect(document.documentElement.getAttribute('lang')).toBe(ssr === 'false' ? 'en' : 'es')
+      } finally {
+        data.remove()
+        document.documentElement.removeAttribute('lang')
+        document.documentElement.removeAttribute('dir')
+      }
+    }
+  })
+
   it('prefix mode is unchanged', async () => {
     state.config.public = { localeFlow: { mode: 'prefix', storage: 'cookie', key: 'locale-flow' } }
     const t = setup({ serverRendered: false })

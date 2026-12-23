@@ -40,6 +40,16 @@ function isI18n(value: unknown): value is NuxtI18n {
   return !!value && typeof (value as NuxtI18n).setLocale === 'function'
 }
 
+/**
+ * True when Nuxt did not render this page on the server. With `ssr: false` for the whole app Nuxt leaves
+ * out the plugin that copies the payload to the client, so `serverRendered` is undefined there; the
+ * `data-ssr` of the payload's script tag says the same.
+ */
+function isSpaPage(payload: LocaleFlowNuxtApp['payload']): boolean {
+  if (typeof payload?.serverRendered === 'boolean') return !payload.serverRendered
+  return typeof document !== 'undefined' && document.getElementById('__NUXT_DATA__')?.dataset.ssr === 'false'
+}
+
 /** True when the route's meta has `localeFlow: { pinned: true }` (set with `definePageMeta`). */
 function isPinnedRoute(router: unknown): boolean {
   const route = unref((router as { currentRoute?: unknown } | null | undefined)?.currentRoute) as { meta?: unknown } | undefined
@@ -112,7 +122,7 @@ export function setupLocaleFlow(
     state.value = store.getState()
   })
   /** No server HTML to match (after-hydration only): apply the locale before mount, at app:created. */
-  const spa = mode === 'after-hydration' && nuxtApp.payload?.serverRendered === false
+  const spa = mode === 'after-hydration' && isSpaPage(nuxtApp.payload)
   /** On a pinned route the page owns the locale: not applied, not saved (after-hydration only). */
   const pinned = () => mode === 'after-hydration' && isPinnedRoute(nuxtApp.$router)
   /** True once (after-hydration only) the store's locale has been applied to $i18n. */

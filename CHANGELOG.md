@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 — 2026-12-23
+
+- Nuxt: apps with `ssr: false` for the whole site are recognised as not server-rendered. Nuxt does not give them `payload.serverRendered` on the client, so 0.1.3 treated them as server-rendered pages: the locale was applied after mounting and `<html lang dir>` was never written.
+
 ## 0.1.3 — 2026-12-12
 
 - Nuxt: in `after-hydration` mode, pages Nuxt did not render on the server (`ssr: false`, a route rule `ssr: false`, the SPA fallback; `payload.serverRendered` is `false`) get the saved or browser locale at `app:created`, before the app mounts. Nuxt waits for `$i18n.setLocale`, up to 3 seconds, so the messages are loaded and the first paint is in that locale, without a flash of the default one; after 3 seconds the app mounts and switches when the messages arrive. On routes that are not pinned, `<html lang>` is written when it is missing or still the module's own value, so a `lang` the app writes wins; `dir`, while missing or the module's, follows `lang`. `useLocale().preference` shows the saved choice from the first render. Server-rendered and prerendered pages are unchanged.

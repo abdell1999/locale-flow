@@ -36,9 +36,11 @@ function stubExtension() {
 }
 
 // Node 26 defines a global `localStorage` getter that shadows happy-dom's; install a real one.
-const realStorage = new Window().localStorage
+// A new one for each test: spies on it are not undone by `restoreAllMocks`.
+let realStorage: Storage
 
 beforeEach(() => {
+  realStorage = new Window().localStorage as unknown as Storage
   vi.stubGlobal('localStorage', realStorage)
   localStorage.clear()
   document.cookie.split(';').forEach((c) => {
@@ -105,6 +107,18 @@ describe('localStorageStorage', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'lang', newValue: 'de' }))
     expect(seen).toEqual(['fr', null])
   })
+  it('clearValue removes the key; other values are written', () => {
+    const s = localStorageStorage('lang', { clearValue: 'system' })
+    s.set('es')
+    expect(localStorage.getItem('lang')).toBe('es')
+    s.set('system')
+    expect(localStorage.getItem('lang')).toBeNull()
+    expect(s.get()).toBeNull()
+  })
+  it('clearValue swallows a failing remove', () => {
+    vi.spyOn(realStorage, 'removeItem').mockImplementation(() => { throw new Error('SecurityError') })
+    expect(() => localStorageStorage('lang', { clearValue: 'system' }).set('system')).not.toThrow()
+  })
 })
 
 describe('cookieStorage', () => {
@@ -126,6 +140,36 @@ describe('cookieStorage', () => {
     })
     expect(writes[0]).toBe('lang=es; Max-Age=31536000; Path=/; SameSite=Lax')
     expect(writes[1]).toBe('lang=es; Max-Age=10; Path=/a; SameSite=None; Secure')
+  })
+  it('clearValue removes the cookie; other values are written', async () => {
+    const s = cookieStorage('lang', { clearValue: 'system' })
+    s.set('es')
+    expect(s.get()).toBe('es')
+    s.set('system')
+    // happy-dom drops a `Max-Age=0` cookie on the next millisecond.
+    await vi.waitFor(() => expect(document.cookie).not.toContain('lang='))
+    expect(s.get()).toBeNull()
+  })
+  it('clearValue expires the cookie on the path it was written with', () => {
+    const writes: string[] = []
+    withCookieJar({ get: () => '', set: (v: string) => void writes.push(v) }, () => {
+      cookieStorage('lang', { path: '/a', sameSite: 'none', clearValue: 'system' }).set('system')
+    })
+    expect(writes).toEqual(['lang=; Max-Age=0; Path=/a; SameSite=None; Secure'])
+  })
+  it('choosing automatic in a store clears the cookie and still means automatic on the next load', async () => {
+    const make = () => createLocaleStore({
+      available: ['en', 'es'],
+      storage: cookieStorage('lang', { clearValue: 'system' }),
+      preferences: () => ['es'],
+      documentLang: false,
+    })
+    const store = make()
+    store.setLocale('en')
+    expect(document.cookie).toContain('lang=en')
+    store.setLocale('system')
+    await vi.waitFor(() => expect(document.cookie).not.toContain('lang='))
+    expect(make().getState()).toEqual({ locale: 'es', preference: 'system' })
   })
   it('swallows errors', () => {
     withCookieJar({ get: () => { throw new Error('x') }, set: () => { throw new Error('x') } }, () => {

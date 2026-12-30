@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — 2026-12-30
+
+- `cookieStorage` and `localStorageStorage` take `clearValue`, like `extensionStorage`: saving that value deletes the cookie or key. With your `systemValue` as `clearValue`, a server that reads the cookie never receives `system`.
+- README: starting vue-i18n from a server-rendered page, inline scripts under a content security policy, and `expectLocales` in projects whose tests run in jsdom.
+
 ## 0.1.4 — 2026-12-23
 
 - Nuxt: apps with `ssr: false` for the whole site are recognised as not server-rendered. Nuxt does not give them `payload.serverRendered` on the client, so 0.1.3 treated them as server-rendered pages: the locale was applied after mounting and `<html lang dir>` was never written.

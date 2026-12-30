@@ -55,6 +55,8 @@ Garbage in `preferences` (`''`, `'*'`, `'en-'`, `null`) is skipped and never thr
 
 To run the same rules in an inline script before the app loads, `pickLocaleScript(options)` returns the source of a `(saved, preferences) => locale` function.
 
+A strict content security policy (`script-src 'self'`) blocks inline scripts. Give the script the nonce your server creates for each response, or write the generated code to a `.js` file at build time and load it with a plain `<script src>`. If your server can read the cookie and `Accept-Language`, it can pick the language itself and you need no script.
+
 ## The store
 
 ```ts
@@ -87,14 +89,22 @@ If the storage throws or rejects (Safari private mode, cookies disabled), the st
 
 | Storage | Notes |
 | --- | --- |
-| `localStorageStorage(key)` | Follows changes from other tabs |
-| `cookieStorage(name, { maxAge, path, sameSite })` | One year, `Path=/`, `SameSite=Lax` by default |
+| `localStorageStorage(key, { clearValue }?)` | Follows changes from other tabs |
+| `cookieStorage(name, { maxAge, path, sameSite, clearValue }?)` | One year, `Path=/`, `SameSite=Lax` by default |
 | `memoryStorage(initial?)` | Default when you pass none; handy in tests |
-| `extensionStorage(key, 'local' \| 'sync', api?, { clearValue }?)` | `chrome.storage` or `browser.storage`; follows changes. With `clearValue`, saving that value removes the key |
+| `extensionStorage(key, 'local' \| 'sync', api?, { clearValue }?)` | `chrome.storage` or `browser.storage`; follows changes |
 | `fieldStorage(storage, field, { defaults })` | One string field of an object storage |
 | your own | Any `{ get, set, watch? }`, sync or async |
 
-If your extension stores "automatic" as an absent key, pass your `systemValue` as `clearValue`: choosing it removes the key (and `watch` reports `undefined`, which means automatic again), and any other language is written as usual.
+With `clearValue`, saving that value removes the key or cookie, and any other language is written as usual. Pass your `systemValue` to store "automatic" as an absent value, which the store reads as automatic again.
+
+It helps when a server reads the cookie: without it, choosing automatic sends `locale=system`, which the server has to discard before looking at `Accept-Language`.
+
+```ts
+cookieStorage('locale', { clearValue: 'system' })
+```
+
+In an extension that already stores automatic as an absent key:
 
 ```ts
 createLocaleStore({
@@ -167,6 +177,8 @@ it('translations are consistent', async () => {
 })
 ```
 
+If your Vitest tests run in jsdom and you build `dir` with `fileURLToPath(new URL('.', import.meta.url))`, it fails with `The URL must be of scheme file`: there Vite turns that expression into an `http://localhost` URL. Run that file in Node by putting `// @vitest-environment node` on its first line.
+
 `checkLocales` takes the same options and returns `{ problems, errors, warnings }` if you want to handle the result yourself.
 
 ### On the command line
@@ -214,6 +226,26 @@ const { locale, preference, systemValue, setLocale, options } = useLocale()
 ```
 
 `locale` and `preference` are read-only refs.
+
+### Pages rendered by a server
+
+In an app whose server already picked the language and wrote it in `<html lang>` (Laravel with Inertia, Rails), start vue-i18n with that language:
+
+```ts
+import { cookieStorage, pickLocale } from 'locale-flow'
+
+const available = ['en', 'es']
+const locale = pickLocale({ saved: document.documentElement.lang, preferences: [], available, fallback: 'en' })
+const i18n = createI18n({ legacy: false, locale, messages })
+
+app.use(i18n).use(createLocalePlugin({
+  available,
+  storage: cookieStorage('locale', { clearValue: 'system' }),
+  i18n,
+}))
+```
+
+Read `<html lang>` before creating the plugin, which writes it. The plugin then uses the saved language or, without one, the browser's, so the page keeps its language as long as the server reads the same cookie and then `Accept-Language`. The cookie is written by JavaScript: exclude it from your framework's cookie encryption, if it has one.
 
 ## Nuxt
 

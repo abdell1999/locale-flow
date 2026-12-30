@@ -25,7 +25,12 @@ export function memoryStorage<T = string>(initial?: T): LocaleStorage<T> {
   }
 }
 
-export function localStorageStorage(key: string): LocaleStorage<string> {
+/**
+ * localStorage under `key`. Watches the `storage` event (other tabs).
+ *
+ * With `options.clearValue`, `set(clearValue)` removes the key instead of writing it, as in `extensionStorage`.
+ */
+export function localStorageStorage(key: string, options?: { clearValue?: string }): LocaleStorage<string> {
   return {
     get() {
       try {
@@ -36,7 +41,8 @@ export function localStorageStorage(key: string): LocaleStorage<string> {
     },
     set(value) {
       try {
-        localStorage.setItem(key, value)
+        if (value === options?.clearValue) localStorage.removeItem(key)
+        else localStorage.setItem(key, value)
       } catch {
         // ignore: private mode, quota, disabled storage
       }
@@ -52,9 +58,15 @@ export function localStorageStorage(key: string): LocaleStorage<string> {
   }
 }
 
+/**
+ * A cookie the server can read too. One year, `Path=/` and `SameSite=Lax` by default.
+ *
+ * With `clearValue`, `set(clearValue)` deletes the cookie instead of writing it, so with `systemValue`
+ * as `clearValue` the server only ever receives a real locale.
+ */
 export function cookieStorage(
   name: string,
-  opts: { maxAge?: number; path?: string; sameSite?: 'lax' | 'strict' | 'none' } = {},
+  opts: { maxAge?: number; path?: string; sameSite?: 'lax' | 'strict' | 'none'; clearValue?: string } = {},
 ): LocaleStorage<string> {
   const maxAge = opts.maxAge ?? 31536000
   const path = opts.path ?? '/'
@@ -75,8 +87,9 @@ export function cookieStorage(
     set(value) {
       try {
         const ss = sameSite.charAt(0).toUpperCase() + sameSite.slice(1)
+        const clear = value === opts.clearValue
         document.cookie =
-          `${name}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Path=${path}; SameSite=${ss}` +
+          `${name}=${clear ? '' : encodeURIComponent(value)}; Max-Age=${clear ? 0 : maxAge}; Path=${path}; SameSite=${ss}` +
           (sameSite === 'none' ? '; Secure' : '')
       } catch {
         // ignore: cookies disabled
